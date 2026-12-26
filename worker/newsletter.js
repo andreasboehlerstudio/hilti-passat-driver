@@ -6,6 +6,7 @@ const support='support@andreasboehler.com'
 const title='Andreas Boehler Studio'
 const game=origin+'/hilti-passat-driver/'
 const transactional='https://api.brevo.com/v3/smtp/email'
+const enabled=env=>Boolean((env.BREVO_SMTP_USER&&env.BREVO_SMTP_KEY)||env.BREVO_API_KEY)
 const noStore={'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff'}
 
 function actionPage(action,message) {
@@ -75,15 +76,36 @@ async function handle(request,env){
       ON CONFLICT(email) DO UPDATE SET token=excluded.token, requested_at=unixepoch(), sent_at=NULL, retry_at=0
       WHERE confirmed_at IS NULL AND sent_at<=unixepoch()-604800`).bind(email,crypto.randomUUID()).run()
     // Existing and new addresses always get the same response.
-    return reply({accepted:true,deliveryEnabled:Boolean(env.BREVO_API_KEY)})
+    return reply({accepted:true,deliveryEnabled:enabled(env)})
   }catch{return reply({error:'Die Anmeldung ist gerade nicht erreichbar.'},503)}
 }
 
 // Leave a buffer below the daily Free limit. Attempts also consume a slot.
+export async function sendBySmtp(env,email,content,transport){
+  const {WorkerMailer,LogLevel}=transport||await import('@workermailer/smtp')
+  await WorkerMailer.send({
+    host:'smtp-relay.brevo.com',port:465,secure:true,startTls:false,
+    credentials:{username:env.BREVO_SMTP_USER,password:env.BREVO_SMTP_KEY},
+    authType:'login',logLevel:LogLevel.NONE,socketTimeoutMs:12000,responseTimeoutMs:10000
+  },{
+    from:env.sender,reply:support,to:email,
+    subject:content.subject,html:content.htmlContent,text:content.textContent
+  })
+}
+
 async function send(env,email,content){
   const slot=await env.DB.prepare(`INSERT INTO quota(day,used) VALUES (date('now'),1)
     ON CONFLICT(day) DO UPDATE SET used=used+1 WHERE used<270`).run()
   if(!slot.meta.changes)return false
+  if(env.BREVO_SMTP_USER&&env.BREVO_SMTP_KEY){
+    try{
+      await sendBySmtp(env,email,content)
+      return true
+    }catch(error){
+      console.error(JSON.stringify({operation:'smtp',code:error.code||'delivery-failed'}))
+      return false
+    }
+  }
   const response=await fetch(transactional,{
     method:'POST',headers:{'api-key':env.BREVO_API_KEY,'Content-Type':'application/json'},
     body:JSON.stringify({sender:env.sender,replyTo:{email:support},to:[{email}],...content}),
@@ -146,11 +168,12 @@ async function scheduled(controller,env){
   const db=env.DB
   await db.prepare(`DELETE FROM subscribers WHERE confirmed_at IS NULL AND
     ((sent_at IS NULL AND requested_at<unixepoch()-2592000) OR sent_at<=unixepoch()-604800)`).run()
-  if(!env.BREVO_API_KEY)return
+  if(!enabled(env))return
   const quota=await db.prepare("SELECT used FROM quota WHERE day=date('now')").first()
   if(quota?.used>=270)return
   const sender=await db.prepare("SELECT name,email FROM sender WHERE id=1").first()
-  const delivery={DB:db,BREVO_API_KEY:env.BREVO_API_KEY,sender:sender||{name:title,email:support}}
+  const delivery={DB:db,BREVO_API_KEY:env.BREVO_API_KEY,
+    BREVO_SMTP_USER:env.BREVO_SMTP_USER,BREVO_SMTP_KEY:env.BREVO_SMTP_KEY,sender:sender||{name:title,email:support}}
   for(let i=0;i<5;i++){
     const onboard=await onboarding(delivery)
     if(onboard===false)break

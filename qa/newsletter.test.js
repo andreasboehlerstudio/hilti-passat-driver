@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
-import worker from '../worker/newsletter.js'
+import worker,{sendBySmtp} from '../worker/newsletter.js'
 
 const origin = 'https://andreasboehlerstudio.github.io'
 const base = 'https://hpd-newsletter.wardrobedraft-service.workers.dev'
@@ -243,4 +243,26 @@ test('sender can change without altering reply-to or support notifications', asy
     assert.equal(mail.replyTo.email,'support@andreasboehler.com')
   }
   assert.equal(sent[2].to[0].email,'support@andreasboehler.com')
+})
+
+test('SMTP delivery requires TLS and keeps separate sender and reply-to',async()=>{
+  const sender={name:'Spiele',email:'studio@example.test'}
+  const mail={subject:'Neuigkeiten',htmlContent:'<b>Hallo</b>',textContent:'Hallo'}
+  let called=0
+  await sendBySmtp({sender,BREVO_SMTP_USER:'test',BREVO_SMTP_KEY:'fake'},reader,mail,{
+    LogLevel:{NONE:4},
+    WorkerMailer:{async send(config,message){
+      called++
+      assert.equal(config.port,465)
+      assert.equal(config.secure,true)
+      assert.equal(config.logLevel,4)
+      assert.equal(config.host,'smtp-relay.brevo.com')
+      assert.equal(message.from,sender)
+      assert.equal(message.reply,'support@andreasboehler.com')
+      assert.equal(message.text,mail.textContent)
+      assert.equal(message.html,mail.htmlContent)
+      assert.equal(message.to,reader)
+    }}
+  })
+  assert.equal(called,1)
 })

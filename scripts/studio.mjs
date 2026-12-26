@@ -23,7 +23,9 @@ async function sql(command){
   return rows[0].results
 }
 async function enabled(){
-  return test || (await run(['secret','list','--format','json'])).some(item=>item.name==='BREVO_API_KEY')
+  if(test)return true
+  const names=(await run(['secret','list','--format','json'])).map(item=>item.name)
+  return names.includes('BREVO_API_KEY')||(names.includes('BREVO_SMTP_USER')&&names.includes('BREVO_SMTP_KEY'))
 }
 function literal(text){
   return "CAST(X'"+Buffer.from(text,'utf8').toString('hex')+"' AS TEXT)"

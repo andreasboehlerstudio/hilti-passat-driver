@@ -5,8 +5,8 @@ Das Formular im Spiel speichert freiwillige Anmeldungen in einer eigenen Cloudfl
 ## Einmalig mit Brevo verbinden
 
 1. Im vorhandenen Brevo-Konto [die gewünschte Absenderadresse bestätigen](https://help.brevo.com/hc/de/articles/208836149-Erstellen-einer-neuen-Absenderin-bzw-eines-neuen-Absenders-Von-Name-und-Von-E-Mail). Vor dem Versand die Absenderdomain und die zustellbare Antwortadresse prüfen.
-2. In Brevo [einen eigenen API-Schlüssel](https://help.brevo.com/hc/de/articles/40159485019794-Einen-API-Schl%C3%BCssel-erstellen-oder-l%C3%B6schen) für den Versand erstellen. Nur Versandberechtigungen gewähren. Den Schlüssel privat halten.
-3. Im Spielordner **Brevo verbinden.cmd** starten und den Schlüssel nur bei der geschützten Eingabe einfügen. Wrangler hinterlegt ihn als Secret des Workers hpd-newsletter. Sobald das Secret hinterlegt ist, beginnt die Bearbeitung vorgemerkter Bestätigungen.
+2. Unter „Einstellungen → SMTP & API → SMTP“ den SMTP-Login ablesen und [einen eigenen SMTP-Schlüssel](https://help.brevo.com/hc/de/articles/7959631848850-SMTP-Schl%C3%BCssel-erstellen-und-verwalten) erstellen. Der Login für den Versand kann von der Brevo-Anmeldeadresse abweichen.
+3. Im Spielordner **Brevo verbinden.cmd** starten und nacheinander SMTP-Login und SMTP-Schlüssel eingeben. Wrangler hinterlegt beide Werte als Secrets des Workers hpd-newsletter. Sobald die Verbindung steht, beginnt die Bearbeitung vorgemerkter Bestätigungen.
 
 ## Eine Ausgabe planen
 
