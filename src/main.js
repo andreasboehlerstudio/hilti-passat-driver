@@ -267,6 +267,12 @@ window.addEventListener('keydown',event=>{
 })
 window.addEventListener('keyup',event=>controls.delete(event.code))
 window.addEventListener('blur',pause)
+window.addEventListener('resize',()=>{
+  // The drawing buffer is reset on resize, even when the game clock is stopped.
+  requestAnimationFrame(()=>{
+    if(draw && run && ['paused','crash','end'].includes(screen))draw(run,false,0)
+  })
+})
 document.addEventListener('visibilitychange',()=>{if(document.hidden)pause()})
 for(const button of document.querySelectorAll('[data-key]')){
   button.addEventListener('pointerdown',event=>{

@@ -101,7 +101,7 @@ h2{font:italic 900 clamp(36px,6.6vh,62px)/1 var(--race);text-transform:uppercase
 .keys b{font-size:14px}
 .board-top,#scoreLabel{font-weight:700;text-transform:uppercase;font-size:13px;letter-spacing:.14em;color:#c5c8cd}
 .board-top button{color:white;font-weight:700;letter-spacing:0}
-#rows{max-height:42vh;overflow:auto;touch-action:pan-y;padding-right:6px}
+#rows{padding-block:10px;max-height:42vh;overflow:auto;touch-action:pan-y;padding-right:6px}
 .entry b{color:#ff544f;width:26px}
 .entry span{flex:1;overflow:hidden;text-overflow:ellipsis}
 #result{display:block;font:italic 800 clamp(40px,7.2vh,70px)/1 Barlow,sans-serif;margin:3px 0;overflow-wrap:anywhere}
@@ -125,6 +125,8 @@ h2{font:italic 900 clamp(36px,6.6vh,62px)/1 var(--race);text-transform:uppercase
   .score{font-size:28px}
 }
 @media (max-aspect-ratio:1/1){
+  #tools{gap:6px}
+  .panel h2{font-size:min(10.3vw,60px)}
   #cover{background:linear-gradient(#08090c 21%,transparent 37%,transparent 55%,#08090c 78%),url(/menu.webp) 76% 49% / auto 59% no-repeat,#08090c}
   .menu-main{position:absolute;inset:13% var(--pad) 10%;transform:none;display:flex;flex-direction:column;justify-content:flex-end;align-items:center}
   h1{position:absolute;top:0;align-self:start;font-size:min(14vw,8.8dvh)}

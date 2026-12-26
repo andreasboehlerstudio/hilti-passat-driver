@@ -122,7 +122,7 @@ function vehicles(scene, addShadow) {
         visible.set(car.id,obj)
       }
       obj.position.set(car.x+frame.x(car.z),frame.y(car.z),-car.z)
-      const turning=car.blink?.095*Math.sin(Math.PI*car.x/3.75):0
+      const turning=car.blink ? .095*Math.sin(Math.PI*car.x/3.75) : 0
       obj.rotation.y=-frame.yaw(car.z)-turning
       signalVehicle(obj,car.blink&&car.merge%32<19)
     }
@@ -205,8 +205,8 @@ export async function createDrive(canvas) {
     light.target.position.set(run.x,.52,-50)
     light.intensity=run.flash*1200
     const underBridge=Math.abs(517.5-((run.distance+159.5)%1035))<7
-    sun.intensity=underBridge?.32:3.45+Math.sin(run.distance*.055)*.62
-    hemi.intensity=underBridge?.69:1.31
+    sun.intensity=underBridge ? .32 : 3.45+Math.sin(run.distance*.055)*.62
+    hemi.intensity=underBridge ? .69 : 1.31
     const boost=T.MathUtils.clamp((run.speed-204)/261,0,1)
     const narrow=Math.max(0,1.37-camera.aspect)
     camera.fov=43+boost*6.2+narrow*23
