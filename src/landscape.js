@@ -4,6 +4,7 @@ import { routeAt, boardAt } from './route.js'
 import { highlands } from './highlands.js'
 import { sceneryAt, overpassAhead } from './regions.js'
 import { forest } from './trees.js'
+import { roadView, stationPose } from './route-props.js'
 
 function terrainSky(scene, image) {
   const mat = new T.ShaderMaterial({
@@ -163,8 +164,10 @@ function directionSign() {
 
 // A single reused set of instanced primitives. The roofs, glazing, landmarks
 // and skyline are assembled only when approaching a new city, never per frame.
-function cityApproach(scene) {
+export function cityApproach(scene) {
   const district=new T.Group()
+  const pose=new T.Matrix4()
+  district.matrixAutoUpdate=false
   scene.add(district)
   const nightLights={value:0}
   const material=new T.MeshLambertMaterial({color:0xf7f6f5})
@@ -394,23 +397,20 @@ function cityApproach(scene) {
     }
   }
   return frame=>{
-    // Keep landmarks beyond the guardrails as the road bends. A distant
-    // parallax layer advances more slowly than the roadside scenery.
-    const leg=routeAt(Math.max(0,frame.distance-260))
-    const left=leg.remaining-260
+    // Each district straddles the destination. Retain the previous one
+    // until its back row has passed the camera, including on the last lap.
+    const trail=Math.min(frame.distance,260)
+    const leg=routeAt(frame.distance-trail)
+    const z=leg.remaining-trail+24
     nightLights.value=scene.userData.region.dusk
-    district.visible=left<840
+    district.visible=z<840&&z> -220
     if(!district.visible)return
     if(previous!==leg.index){
       assemble(leg)
       previous=leg.index
     }
-    const z=164+.55*left
-    district.position.set(frame.x(z),frame.y(z),-z)
-    district.rotation.y=-frame.yaw(z)
-    // Buildings never grow out of the ground. At the far end of this
-    // approach atmospheric fog already hides the district.
-    district.visible=z<620
+    roadView(district.matrix,frame).multiply(stationPose(pose,frame,z))
+    district.matrixWorldNeedsUpdate=true
   }
 }
 

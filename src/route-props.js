@@ -438,6 +438,29 @@ function station(number,compact) {
   return {number,s,objects,rotors}
 }
 
+// alignment() subtracts a tangent from both the road's centreline and
+// grade. Apply this same view transform once to the entire landscape,
+// leaving each building's dimensions, window grid and azimuth fixed.
+export function roadView(matrix,frame){
+  return matrix.set(
+    1,0,frame.heading,0,
+    0,1,frame.elevation,0,
+    0,0,1,0,
+    0,0,0,1
+  )
+}
+
+// Place objects in camera-relative world metres before applying roadView.
+// Recover the station's absolute slope instead of turning it with the player.
+export function stationPose(matrix,frame,z){
+  const angle=Math.atan(frame.yaw(z)+frame.heading)
+  return matrix.makeRotationY(-angle).setPosition(
+    frame.x(z)+frame.heading*z,
+    frame.y(z)+frame.elevation*z,
+    -z
+  )
+}
+
 export function createRouteProps(scene,profile) {
   const snow={value:0},dusk={value:0}
   const material=finishes(snow,dusk)
@@ -449,6 +472,7 @@ export function createRouteProps(scene,profile) {
     geometry.setAttribute('finish',new T.InstancedBufferAttribute(new Float32Array(capacity[i]),1))
     mesh.count=0
     mesh.frustumCulled=false
+    mesh.matrixAutoUpdate=false
     mesh.instanceMatrix.setUsage(T.DynamicDrawUsage)
     scene.add(mesh)
     return mesh
@@ -482,7 +506,7 @@ export function createRouteProps(scene,profile) {
       if(slots[index]?.number!==i)slots[index]=station(i,profile.compact)
       const item=slots[index]
       const z=item.s-frame.distance
-      local.makeRotationY(-frame.yaw(z)).setPosition(frame.x(z),frame.y(z),-z)
+      stationPose(local,frame,z)
       write(item.objects,local)
       for(const wheel of item.rotors){
         const angle=wheel.phase+wheel.rate*run.tick/60
@@ -493,6 +517,8 @@ export function createRouteProps(scene,profile) {
     for(const mesh of batches) {
       mesh.visible=mesh.count!==0
       if(!mesh.visible)continue
+      roadView(mesh.matrix,frame)
+      mesh.matrixWorldNeedsUpdate=true
       mesh.instanceMatrix.needsUpdate=true
       if(changed){
         mesh.instanceColor.needsUpdate=true

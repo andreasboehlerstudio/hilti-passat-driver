@@ -105,6 +105,7 @@ export function highlands(scene,profile){
     uniforms.dry.value=style.dry
     uniforms.bearing.value=frame.sunX
     uniforms.cover.value=scene.userData.weather.snow
-    mesh.rotation.set(frame.elevation,frame.heading+.52*style.bearing+.06*Math.sin(frame.distance/900),0,'YXZ')
+    // Moving the sun at a regional boundary must not turn the mountains.
+    mesh.rotation.set(frame.elevation,frame.heading,0,'YXZ')
   }
 }

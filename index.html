@@ -82,14 +82,26 @@
       <button id="dismiss" class="icon" aria-label="Schließen"><svg><use href="#close"/></svg></button>
       <h2 id="heading"></h2>
       <div id="maps" hidden>
-        <p>Wähle dein erstes Ziel. Danach geht die Europatour automatisch weiter.</p>
         <div class="citySearch">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
-          <input type="search" id="findCity" placeholder="Zielstadt suchen" aria-label="Zielstadt suchen" autocomplete="off" spellcheck="false">
+          <input type="search" id="findCity" placeholder="Stadt oder Landschaft" aria-label="Stadt oder Landschaft suchen" autocomplete="off" spellcheck="false" enterkeyhint="search">
           <small id="cityCount" aria-live="polite"></small>
         </div>
+        <div class="mapToolbar">
+          <div id="mapFilters" role="group" aria-label="Landschaft">
+            <button data-terrain="all" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg>Alle</button>
+            <button data-terrain="alps" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2 20 8-16 8 16H2Zm12-9 2-4 6 13h-4M7 10l3 2 3-2"/></svg>Berge</button>
+            <button data-terrain="coast port river" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 14q2.5 3 5 0t5 0 5 0 5 0M2 19q2.5 3 5 0t5 0 5 0 5 0M7 10a5 5 0 0 1 10 0M2 10h20"/></svg>Wasser</button>
+            <button data-terrain="city" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 21h20M4 21V10h5m0 11V4h7v17m0-12h5v12M12 8h1m-1 4h1m-1 4h1"/></svg>Stadt</button>
+            <button data-terrain="forest plain vine south" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 21v-4H2l4-6H4l5-8 5 8h-2l4 6H9m8-11 4 6h-2l3 5h-3v4"/></svg>Land</button>
+          </div>
+          <p>Wähle dein erstes Ziel. Die Tour läuft automatisch weiter.</p>
+        </div>
         <div id="stageList" role="group" aria-label="Etappen"></div>
-        <p id="noCity" hidden>Kein Ziel gefunden. Probiere einen anderen Stadtnamen.</p>
+        <div id="noCity" hidden>
+          <p>Keine passende Strecke gefunden.</p>
+          <button id="resetMaps">Alle Strecken anzeigen</button>
+        </div>
       </div>
       <div id="help" hidden>
         <p>Bleib links und halte mindestens <b>180 km/h</b>. Nur dort sammelst du Punkte. Nach zwei Sekunden unter 180 verlierst du auf jeder Spur 600 Punkte pro Sekunde.</p>

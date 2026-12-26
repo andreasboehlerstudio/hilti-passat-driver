@@ -139,6 +139,8 @@ el('rules').onclick=()=>show('help')
 
 const citySearch=el('findCity'),stageList=el('stageList')
 const normalizeCity=name=>name.toLowerCase().normalize('NFD').replace(/\p{M}/gu,'').replace(/([aou])e/g,'$1')
+const terrainFilters=Array.from(el('mapFilters').querySelectorAll('button'))
+let terrain=terrainFilters[0]
 const choices=stagesForMenu.map(leg=>{
   const button=document.createElement('button')
   button.className='stage'
@@ -162,8 +164,13 @@ const choices=stagesForMenu.map(leg=>{
   from.textContent='ab '+leg.from
   const length=document.createElement('small')
   length.textContent=leg.km+' km'
-  copy.append(name,scene,from)
-  button.append(shot,copy,length)
+  const stats=document.createElement('span')
+  stats.className='stageStats'
+  stats.append(from,length)
+  copy.append(name,scene,stats)
+  button.append(shot,copy)
+  button.dataset.terrain=region(leg.city).type
+  button.dataset.search=normalizeCity(leg.city+' '+scene.textContent)
   button.onclick=()=>{
     stage=leg
     sceneNumber=0
@@ -175,10 +182,12 @@ const choices=stagesForMenu.map(leg=>{
 })
 function filterCities(){
   const q=normalizeCity(citySearch.value.trim())
+  const types=terrain.dataset.terrain.split(' ')
+  for(const filter of terrainFilters)filter.setAttribute('aria-pressed',String(filter===terrain))
   let visible=0
   for(const leg of stagesForMenu){
     const button=choices[leg.index]
-    button.hidden=!normalizeCity(leg.city).includes(q)
+    button.hidden=!(types[0]==='all'||types.includes(button.dataset.terrain))||!button.dataset.search.includes(q)
     button.setAttribute('aria-pressed',String(leg===stage))
     if(!button.hidden)visible++
   }
@@ -186,10 +195,31 @@ function filterCities(){
   el('cityCount').textContent=visible+' / '+choices.length
   stageList.scrollTop=0
 }
-el('chooseMap').onclick=()=>{
-  show('maps')
+for(const filter of terrainFilters)filter.onclick=()=>{
+  terrain=filter
+  filterCities()
+}
+function resetMaps(){
+  terrain=terrainFilters[0]
   citySearch.value=''
   filterCities()
+}
+el('resetMaps').onclick=resetMaps
+// Keep the results visible above a mobile keyboard without resizing gameplay.
+function sizeGallery(){
+  if(screen!=='maps'||!window.visualViewport)return
+  const view=window.visualViewport
+  const overlay=el('overlay')
+  overlay.style.setProperty('--map-height',view.height+'px')
+  overlay.style.setProperty('--map-top',view.offsetTop+'px')
+  overlay.classList.toggle('mapShort',view.height<335&&view.height<window.innerHeight-60)
+}
+window.visualViewport?.addEventListener('resize',sizeGallery)
+window.visualViewport?.addEventListener('scroll',sizeGallery)
+el('chooseMap').onclick=()=>{
+  show('maps')
+  sizeGallery()
+  resetMaps()
   const current=choices[stage.index]
   stageList.scrollTop=current.offsetTop-(stageList.clientHeight-current.offsetHeight)/2
 }
