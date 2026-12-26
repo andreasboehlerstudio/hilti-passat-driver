@@ -1,9 +1,11 @@
 import * as T from 'three'
 import { instances } from './road.js'
+import { routeAt, boardAt } from './route.js'
+import { forest } from './trees.js'
 
 function terrainSky(scene, image) {
   const mat = new T.ShaderMaterial({
-    uniforms:{sunX:{value:-.29},panorama:{value:image}, heading:{value:0}, pitch:{value:0}, fov:{value:new T.Vector2()}},
+    uniforms:{cloud:{value:0},snow:{value:0},sunX:{value:-.29},panorama:{value:image}, heading:{value:0}, pitch:{value:0}, fov:{value:new T.Vector2()}},
     vertexShader:`
       varying vec2 st;
       void main(){
@@ -13,7 +15,7 @@ function terrainSky(scene, image) {
     fragmentShader:`
       varying vec2 st;
       uniform sampler2D panorama;
-      uniform float heading, pitch, sunX;
+      uniform float heading, pitch, sunX, cloud, snow;
       uniform vec2 fov;
       void main(){
         vec2 ray = st * fov;
@@ -21,11 +23,23 @@ function terrainSky(scene, image) {
         vec2 dir = vec2(atan(ray.x,forward)+heading,(ray.y*cos(pitch)-sin(pitch))/forward);
         vec2 uv = vec2(.5+dir.x*.488,.082+dir.y*1.56);
         vec3 col = texture2D(panorama,uv).rgb;
+        vec3 landscape=col;
         float d = length(vec2(sunX,.156)-dir);
         float mist=exp(-8.*d);
         col=mix(col,col*vec3(1.11,1.01,.92)+vec3(.29,.12,.034),mist);
         col+=vec3(1.,.41,.095)*exp(-26.*d);
         col+=vec3(1.,.97,.83)*(1.-smoothstep(.011,.0135,d));
+        if(cloud>.001){
+          float luma=dot(landscape,vec3(.25,.65,.1));
+          vec3 bank=texture2D(panorama,vec2(.18+.64*uv.x,.39+clamp(dir.y,0.,.5)*.8)).rgb;
+          float roll=smoothstep(.02,.42,dir.y);
+          vec3 storm=vec3(.15,.21,.286)*(.52+1.29*luma)+vec3(.21,.22,.23)*bank.g;
+          storm*=1.-roll*.48;
+          storm+=vec3(.19,.178,.155)*exp(-9.*d);
+          vec3 alpine=mix(vec3(.32,.43,.57),vec3(.89,.94,.98),clamp(luma*1.1,0.,1.));
+          alpine*=1.-roll*.22;
+          col=mix(col,mix(storm,alpine,snow),min(1.,cloud*1.09));
+        }
         gl_FragColor=vec4(col,1.);
         #include <colorspace_fragment>
       }`, depthTest:false, depthWrite:false,
@@ -38,183 +52,348 @@ function terrainSky(scene, image) {
     const tan = Math.tan(camera.fov*Math.PI/360)
     mat.uniforms.fov.value.set(tan*camera.aspect,tan)
     mat.uniforms.sunX.value=frame.sunX
+    mat.uniforms.snow.value=scene.userData.weather.snow
+    mat.uniforms.cloud.value=scene.userData.weather.cloud
     mat.uniforms.pitch.value=-camera.rotation.x-frame.elevation
     mat.uniforms.heading.value=frame.heading-camera.rotation.y
   }
 }
 
-// Continuous distant woodland, with a second layer of individual trees
-// on the banks. Geometry and UVs stay anchored in road coordinates.
-function canopy(scene,grove,side) {
-  const count=114
-  const geo=new T.PlaneGeometry(1,1,count-1,1)
-  const {position,uv}=geo.attributes
-  position.setUsage(T.DynamicDrawUsage)
-  uv.setUsage(T.DynamicDrawUsage)
-  const mat=new T.MeshBasicMaterial({map:grove,side:T.DoubleSide,alphaTest:.49,
-    color:side<0 ? 0xbfc6bf : 0xf0f0ef})
-  mat.onBeforeCompile=shader=>{
-    shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>', `
-      vec4 boughs=texture2D(map,vMapUv);
-      float key=boughs.b-max(boughs.r,boughs.g);
-      float crown=1.-smoothstep(.028,.39,key);
-      boughs.b=min(boughs.b,boughs.g*.87);
-      vec3 pigment=boughs.rgb*vec3(1.09,1.05,.86)+vec3(.008,.009,.012);
-      diffuseColor*=vec4(pigment,crown);
-    `)
-  }
-  const mesh=new T.Mesh(geo,mat)
-  mesh.frustumCulled=false
-  scene.add(mesh)
-  return frame=>{
-    for(let i=0;i<count;i++){
-      const z=4*i-10, s=frame.distance+z
-      const thickness=.52+.36*Math.sin(s*.013+side)+.17*Math.sin(s*.033)
-      const extent=T.MathUtils.smoothstep(thickness,.21,.65)
-      const x=frame.x(z)+side*(37-extent*5+5*Math.cos(s*.053))+(side<0 ? -6 : 0)
-      const h=frame.y(z)-1
-      const u=(frame.distance%144+z)/72+side*.37
-      const height=(6+extent*15+2.2*Math.sin(s*.071))*(1-T.MathUtils.smoothstep(z,228,367))
-      position.setXYZ(i,x+side*2,h+height,-z)
-      position.setXYZ(i+count,x,h,-z)
-      uv.setXY(i,u,1)
-      uv.setXY(i+count,u,0)
-    }
-    position.needsUpdate=uv.needsUpdate=true
-  }
+function signColor(country) {
+  return ['IT','CH','CZ','SK','HR','SI','DK'].includes(country)?'#006142':'#063b7c'
 }
 
-function forest(scene,atlas,grove,profile) {
-  const back=[canopy(scene,grove,-1),canopy(scene,grove,1)]
-  const batches=[]
-  const mat=new T.MeshBasicMaterial({map:atlas,alphaTest:.49,side:T.DoubleSide})
-  mat.onBeforeCompile=shader=>{
-    shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>', `
-      vec4 leaves=texture2D(map,vMapUv);
-      float white=min(leaves.r,min(leaves.g,leaves.b));
-      float coverage=1.-smoothstep(.078,.39,white);
-      vec3 leaf=max(vec3(.006,.007,.009),leaves.rgb-.87*min(leaves.b,.34));
-      float warmth=smoothstep(.57,.98,vMapUv.y);
-      leaf*=mix(vec3(.71,.81,.76),vec3(1.12,1.02,.92),warmth);
-      diffuseColor*=vec4(leaf*mix(.28,1.,coverage),coverage*leaves.a);
-    `)
+function roadShield(ctx,route,x,y,w,h) {
+  const {country,road}=route
+  ctx.save()
+  ctx.translate(x,y)
+  ctx.strokeStyle=ctx.fillStyle='#fffcf2'
+  ctx.lineWidth=w*.032
+  ctx.beginPath()
+  const german=country==='DE'&&road.startsWith('A')
+  if(german) {
+    ctx.moveTo(-w/2,-h*.35)
+    ctx.lineTo(0,-h/2)
+    ctx.lineTo(w/2,-h*.35)
+    ctx.lineTo(w/2,h*.35)
+    ctx.lineTo(0,h/2)
+    ctx.lineTo(-w/2,h*.35)
+    ctx.closePath()
+  } else ctx.roundRect(-w/2,-h/2,w,h,h*.08)
+  if(['CH','FR','AT','NL','PL','CZ'].includes(country)) {
+    ctx.fillStyle='#b12623'
+    ctx.fill()
   }
-  // Shallow, curved crowns prevent the nearest silhouettes going edge-on.
-  for(let i=0;i<4;i++) {
-    const geo=new T.PlaneGeometry(1,1,6,1)
-    const {position,uv}=geo.attributes
-    for(let v=0;v<uv.count;v++){
-      const u=uv.getX(v)
-      position.setZ(v,-.72*Math.pow(u-.5,2))
-      uv.setX(v,(i+.006+.988*u)*.25)
-    }
-    batches.push(instances(scene,geo,mat,256))
-  }
-
-  let seed=36578
-  const rng=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296)
-  const cells=Array.from({length:331},()=>{
-    const trees=[]
-    for(const side of [-1,1]){
-      for(let row=0;row<3;row++){
-        const bush=row===0
-        const type=bush?3:Math.floor(rng()*3)
-        const height=bush?2.1+rng()*3.4:8+10*rng()
-        const x=side*(15.9+row*5.25+rng()*5)+(side<0?-6.5:0)
-        const width=height*(type===1?.59:.84)*(.87+rng()*.39)
-        const shade=(.58+rng()*.51)*(side<0?.82:1)
-        const tint=new T.Color().setRGB(shade*(.91+rng()*.21),shade*.95,shade*.83)
-        trees.push({x,side,z:rng()*8,type,width:width*(rng()>.5?-1:1),height,tint,
-          rotation:(rng()-.5)*.8,threshold:rng()*(bush?.44:.64)+.09})
-      }
-    }
-    return trees
-  })
-  const tmp=new T.Object3D()
-  const counts=[0,0,0,0]
-  return frame=>{
-    for(const layer of back)layer(frame)
-    counts.fill(0)
-    const range=profile.compact ? 176 : profile.mode==='ultra' ? 320 : 248
-    const base=Math.floor(frame.distance/8)
-    for(let n=-1;n<=range/8;n++){
-      const cell=base+n
-      for(const tree of cells[(cell+cells.length)%cells.length]){
-        const s=cell*8+tree.z, z=s-frame.distance
-        if(z>range||z< -6)continue
-        const density=.52+.36*Math.sin(s*.013+tree.side)+.17*Math.sin(s*.033)
-        if(density<tree.threshold)continue
-        const sink=T.MathUtils.smoothstep(z,range-64,range)
-        const height=tree.height*(.77+density*.41)
-        const rise=Math.max(0,Math.abs(tree.x)-(tree.side>0?14:20))*.11
-        tmp.position.set(tree.x+frame.x(z),frame.y(z)+rise+height*(.45-sink)-.25,-z)
-        tmp.rotation.y=tree.rotation-tree.side*.38-.44*Math.atan2(tree.x,z+7)
-        tmp.scale.set(tree.width,height,Math.abs(tree.width))
-        tmp.updateMatrix()
-        const i=counts[tree.type]++
-        const batch=batches[tree.type]
-        batch.setMatrixAt(i,tmp.matrix)
-        batch.setColorAt(i,tree.tint)
-      }
-    }
-    for (let i=0;i<4;i++){
-      const batch=batches[i]
-      batch.count=counts[i]
-      batch.instanceMatrix.needsUpdate=true
-      if(batch.instanceColor)batch.instanceColor.needsUpdate=true
-    }
-  }
+  ctx.stroke()
+  ctx.textAlign='center'
+  ctx.fillStyle='#fffef6'
+  ctx.font='bold '+h*.68+'px Arial'
+  ctx.fillText(german?road.slice(2):road.replace(' ',''),0,h*.24,w*.82)
+  ctx.restore()
 }
 
-function directionSign(name,route) {
+function directionSign() {
   const canvas=document.createElement('canvas')
   canvas.width=1536
   canvas.height=320
   const ctx=canvas.getContext('2d')
-  ctx.fillStyle='#063472'
-  ctx.fillRect(0,0,1536,320)
-  ctx.strokeStyle='#eee9d9'
-  ctx.lineWidth=7
-  ctx.beginPath()
-  ctx.roundRect(6,6,1524,308,22)
-  ctx.stroke()
-  ctx.beginPath()
-  ctx.moveTo(154,64)
-  ctx.lineTo(252,43)
-  ctx.lineTo(350,64)
-  ctx.lineTo(350,146)
-  ctx.lineTo(252,167)
-  ctx.lineTo(154,146)
-  ctx.closePath()
-  ctx.stroke()
-  ctx.fillStyle='#fff9ed'
-  ctx.textAlign='center'
-  ctx.font='bold 80px Arial'
-  ctx.fillText(route,252,131)
-  ctx.font='bold 116px Arial'
-  ctx.fillText(name,864,141,970)
-  for(const x of [256,768,1280]){
-    ctx.beginPath()
-    ctx.moveTo(x,187)
-    ctx.lineTo(x+43,230)
-    ctx.lineTo(x+30,243)
-    ctx.lineTo(x+10,222)
-    ctx.lineTo(x+10,286)
-    ctx.lineTo(x-10,286)
-    ctx.lineTo(x-10,222)
-    ctx.lineTo(x-30,243)
-    ctx.lineTo(x-43,230)
-    ctx.closePath()
-    ctx.fill()
-  }
   const texture=new T.CanvasTexture(canvas)
   texture.colorSpace=T.SRGBColorSpace
   texture.anisotropy=4
-  return texture
+  function paint(distance) {
+    const route=routeAt(distance)
+    const coat=ctx.createLinearGradient(0,0,0,320)
+    coat.addColorStop(0,signColor(route.country))
+    coat.addColorStop(1,signColor(route.country)==='#006142'?'#08432e':'#062959')
+    ctx.fillStyle=coat
+    ctx.fillRect(0,0,1536,320)
+    ctx.strokeStyle='#eee9d9'
+    ctx.lineWidth=7
+    ctx.beginPath()
+    ctx.roundRect(6,6,1524,308,22)
+    ctx.stroke()
+    roadShield(ctx,route,186,101,186,112)
+    ctx.fillStyle='#fff9ed'
+    ctx.textAlign='center'
+    ctx.font='bold 119px Arial'
+    ctx.fillText(route.city,762,141,870)
+    ctx.textAlign='right'
+    ctx.font='bold 81px Arial'
+    ctx.fillText(route.km+' km',1464,131,244)
+    for(const x of [256,768,1280]){
+      ctx.beginPath()
+      ctx.moveTo(x,187)
+      ctx.lineTo(x+43,230)
+      ctx.lineTo(x+30,243)
+      ctx.lineTo(x+10,222)
+      ctx.lineTo(x+10,286)
+      ctx.lineTo(x-10,286)
+      ctx.lineTo(x-10,222)
+      ctx.lineTo(x-30,243)
+      ctx.lineTo(x-43,230)
+      ctx.closePath()
+      ctx.fill()
+    }
+    texture.needsUpdate=true
+  }
+  return {texture,paint}
+}
+
+
+// A single reused set of instanced primitives. The roofs, glazing, landmarks
+// and skyline are assembled only when approaching a new city, never per frame.
+function cityApproach(scene) {
+  const district=new T.Group()
+  scene.add(district)
+  const material=new T.MeshLambertMaterial({color:0xf7f6f5})
+  // Generate facade details in building-local metres. Large walls share
+  // a material with the landmarks and stay in the same instanced draws.
+  material.onBeforeCompile=shader=>{
+    shader.vertexShader='varying vec4 elevation;\n'+shader.vertexShader.replace('#include <project_vertex>',`
+      #include <project_vertex>
+      vec3 ext=vec3(length(instanceMatrix[0].xyz),length(instanceMatrix[1].xyz),length(instanceMatrix[2].xyz));
+      vec3 facade=(position+.5)*ext;
+      elevation=vec4(abs(normal.x)>.5?facade.z:facade.x,facade.y,instanceMatrix[3].x,0.);
+      if(ext.y>9.&&min(ext.x,ext.z)>5.&&abs(normal.y)<.2)
+        elevation.w=ext.y;
+    `)
+    shader.fragmentShader='varying vec4 elevation;\n'+shader.fragmentShader.replace('#include <color_fragment>',`
+      #include <color_fragment>
+      if(elevation.w>0.){
+        float variant=fract(elevation.z*.13764);
+        vec2 p=elevation.xy/vec2(1.82+variant*.83,3.15);
+        vec2 rel=abs(fract(p)-.5);
+        vec2 aa=clamp(fwidth(p)*.4,vec2(.01),vec2(.24));
+        vec2 width=vec2(.31+.07*variant,.285);
+        vec2 mask=1.-smoothstep(width-aa,width+aa,rel);
+        float light=fract(sin(dot(floor(p),vec2(31.3,17.2))+elevation.z)*391.34);
+        vec3 windowColor=mix(vec3(.016,.043,.062),vec3(.113,.17,.22),light);
+        if(light>.957)windowColor=vec3(.83,.46,.21);
+        vec3 wall=diffuseColor.rgb*(.54+.1*variant);
+        wall*=.64+.36*smoothstep(0.,elevation.w,elevation.y);
+        diffuseColor.rgb=mix(wall,windowColor,mask.x*mask.y);
+      }
+    `)
+  }
+  const shapes=[new T.BoxGeometry(),new T.CylinderGeometry(.5,.5,1,10),new T.ConeGeometry(.5,1,8),new T.SphereGeometry(.5,12,8)]
+  const batches=shapes.map((geo,i)=>{
+    const mesh=new T.InstancedMesh(geo,material,i===0?550:75)
+    mesh.count=0
+    mesh.frustumCulled=false
+    district.add(mesh)
+    return mesh
+  })
+  const tmp=new T.Object3D(), tint=new T.Color()
+  const stone=0xb3a38b, slate=0x424654, copper=0x43665f, glass=0x657a87, iron=0x433d3c, bone=0xd4cab8
+  function part(x,y,z,w,h,d,color,shape=0,tilt=0) {
+    tmp.position.set(x,y+h/2,z)
+    tmp.scale.set(w,h,d)
+    tmp.rotation.set(0,0,tilt)
+    tmp.updateMatrix()
+    const batch=batches[shape]
+    const i=batch.count++
+    batch.setMatrixAt(i,tmp.matrix)
+    batch.setColorAt(i,tint.setHex(color))
+  }
+  function dome(x,y,size) {
+    part(x,y,0,size*.89,7,size*.89,stone,1)
+    part(x,y+5,0,size,size*.94,size,copper,3)
+    part(x,y+size*.94+4,0,2,4,2,bone,1)
+    part(x,y+size*.94+8,0,2.7,5,2.7,copper,2)
+  }
+  function tower(x,h,roof=13,color=slate,w=5) {
+    part(x,0,0,w,h,w,stone)
+    part(x,h-2,0,w+.65,1,w+.65,color)
+    for(const dx of [-1,1])part(x+dx,h-8,w*.51,.8,4,.2,iron)
+    part(x,h,0,w*1.35,roof,w*1.35,color,2)
+  }
+  function diagonal(x,y,x2,y2,z,w,color) {
+    const h=Math.hypot(x2-x,y2-y)
+    part((x+x2)/2,(y+y2-h)/2,z,w,h,w,color,0,Math.atan2(x-x2,y2-y))
+  }
+  function landmark(type) {
+    switch(type) {
+      case 'roche':
+        for(const [x,h] of [[-13,48],[9,61]]) {
+          for(let k=0;k<h;k+=2) {
+            const w=19-Math.floor(k/8)*1.8
+            part(x+w/2-9,k,0,w,1.3,12,glass)
+            part(x+w/2-9,k+1.3,0,w+.4,.7,12.4,bone)
+          }
+        }
+        break
+      case 'tv': case 'rhein':
+        part(0,0,0,4,57,4,stone,1)
+        part(0,45,0,12,type==='tv'?12:6,12,glass,type==='tv'?3:1)
+        for(let i=0;i<7;i++)part(0,55+i*3,0,1.1,3,1.1,i%2?bone:0x9b4432,1)
+        part(0,50,0,12.4,1.5,12.4,slate,1)
+        break
+      case 'eiffel':
+        for(const side of [-1,1]){
+          const path=[[17,0],[9,18],[5,30],[2,50],[1,66]]
+          for(let j=1;j<path.length;j++){
+            const [a,b]=path[j-1], [c,d]=path[j]
+            diagonal(side*a,b,side*c,d,0,4.7-j*.8,iron)
+            diagonal(side*a,b,side*c,d,-5,4.7-j*.8,iron)
+            diagonal(side*a,b,-side*c,d,-2,.7,iron)
+          }
+        }
+        part(0,17,0,24,2,11,iron)
+        part(0,29,0,16,2,8,iron)
+        part(0,63,0,6,3,6,iron)
+        part(0,65,0,1,9,1,iron)
+        break
+      case 'atom':
+        for(const [x,y] of [[0,60],[-16,48],[16,48],[-16,25],[16,25],[0,13],[0,37]]){
+          part(x,y-5,0,10,10,10,glass,3)
+          if(x||y!==37)diagonal(x,y,0,37,0,1.4,glass)
+          if(x)diagonal(x,y,0,y>36?60:13,0,1.5,glass)
+        }
+        for(const x of [-16,16])diagonal(x,47,x,0,0,1.4,glass)
+        part(0,0,0,3,13,3,glass,1)
+        break
+      case 'bridge': case 'viaduct':
+        for(const x of [-51,-34,-17,0,17,34,51])part(x,0,0,3,22,6,stone)
+        part(0,21,0,117,3,9,iron)
+        if(type==='bridge'){
+          const red=0x913f32
+          for(const x of [-29,29])part(x,0,0,3,53,4,red)
+          for(let i=-57;i<57;i+=3) {
+            const h=x=>28+23*(1-Math.cos(x*Math.PI/29))/2
+            diagonal(i,h(i),i+3,h(i+3),0,.8,red)
+            part(i,23,0,.32,h(i)-23,.32,red)
+          }
+        } else tower(18,34,13)
+        break
+      case 'munich': case 'minster':
+        part(0,0,-5,24,26,13,stone)
+        part(0,25,-5,25,6,14,0x733e34)
+        for(const x of [-8,8]){
+          tower(x,41,5,copper,7)
+          if(type==='munich')part(x,40,0,8,8,8,copper,3)
+        }
+        break
+      case 'castle': case 'fort':
+        part(0,0,0,47,24,17,stone)
+        for(const x of [-20,-10,0,10,20])tower(x,29+(x===0?9:0),type==='castle'?15:6,copper,7)
+        if(type==='castle')dome(0,27,15)
+        break
+      case 'basilica': case 'parliament':
+        part(0,0,0,50,21,23,stone)
+        dome(0,21,22)
+        for(const x of [-21,-16,16,21])tower(x,25,type==='parliament'?19:7,copper)
+        for(let x=-22;x<24;x+=3)part(x,6,11.8,1,11,1,bone)
+        break
+      case 'bank': case 'gates': case 'palace':
+        for(const side of [-1,1]){
+          const h=type==='gates'?46:side<0?35:53
+          const tilt=type==='gates'?side*.22:0
+          part(17*side,0,0,15,h,15,glass,0,tilt)
+          for(let j=0;j<h;j+=3)part(17*side-(j-h*.5)*tilt,j,0,15.2,.6,15.2,bone,0,tilt)
+        }
+        if(type!=='gates'){
+          part(0,0,0,17,32,14,stone)
+          part(0,31,0,11,23,11,stone)
+          part(0,53,0,6,6,6,slate)
+          part(0,59,0,1,9,1,iron)
+        }
+        break
+      case 'port': case 'elbe':
+        for(const x of [-29,28]){
+          part(x,0,0,2,34,3,0x86533d)
+          part(x+5,30,0,32,1,2,0x86533d)
+          diagonal(x,34,x+18,30,0,.5,iron)
+          part(x+14,21,0,.3,9,.3,iron)
+        }
+        if(type==='elbe'){
+          part(0,0,0,42,19,21,0x894935)
+          for(let i=0;i<21;i++)part(-20+i*2,19,0,2,20+5*Math.sin(i*.65)+.39*i,22,glass)
+        }
+        break
+      case 'sagrada':
+        for(const x of [-17,-11,-5,0,5,11,17])tower(x,32-Math.abs(x)*.68,29-Math.abs(x)*.45,stone,6)
+        break
+      case 'campanile': case 'clock':
+        tower(0,41,14,copper,9)
+        part(0,30,4.6,6,6,.45,bone,3)
+        diagonal(0,33,0,35,5,.36,slate)
+        diagonal(0,33,2,32,5,.36,slate)
+        break
+      default:
+        part(0,0,-4,23,24,18,stone)
+        part(0,24,-4,25,11,18,slate,2)
+        for(const x of type==='cathedral'?[-7,7]:[0])tower(x,36,26,slate,8)
+    }
+  }
+
+  let previous=-1
+  function assemble(leg) {
+    for(const batch of batches)batch.count=0
+    let seed=leg.index+17
+    const random=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296)
+    const palette=[0x697176,0x93918a,0x8c7d72,0xb6ac98,0x827874,0x4d626e,0x675955,0x494447]
+    for(const side of [-1,1]){
+      for(let j=0;j<25;j++){
+        const w=12+random()*15,x=side*(45+12*j)
+        const h=10+random()*(j<6?11:32)
+        const z=-54-random()*50
+        part(x,-7,z,w,7+h,17,palette[Math.floor(random()*palette.length)])
+        part(x,h,z,w+.45,1.3,18,slate)
+        if(random()>.6)part(x,h,z+.39,1,7,1,iron)
+      }
+    }
+    for(const side of [-1,1]){
+      const flank=side===(leg.index%2?-1:1)
+      for(let j=0;j<20;j++){
+        const w=8+random()*11
+        const x=side*(43+11*j)
+        const h=7+random()*(flank&&j<7?10:21)
+        const z=4+random()*39
+        part(x,-7,z,w,7+h,11,palette[Math.floor(random()*palette.length)])
+        part(x,h,z,w+.6,.75,12,slate)
+        part(x+w*.16,h,z,3,2,3,slate)
+        if(random()>.46)part(x-w*.27,h,z,.56,2+random()*5,.67,iron)
+        if(random()>.68)part(x,h+.5,z,w*.98,3.15,12,0x814537,2)
+      }
+    }
+    const before=batches.map(batch=>batch.count)
+    landmark(leg.landmark)
+    const matrix=new T.Matrix4()
+    for(const [n,batch] of batches.entries()){
+      for(let i=before[n];i<batch.count;i++){
+        batch.getMatrixAt(i,matrix)
+        matrix.elements[12]+=(leg.index%2?-1:1)*(['bridge','viaduct'].includes(leg.landmark)?92:70)
+        batch.setMatrixAt(i,matrix)
+      }
+      batch.visible=batch.count>0
+      batch.instanceMatrix.needsUpdate=true
+      if(batch.instanceColor)batch.instanceColor.needsUpdate=true
+    }
+  }
+  return frame=>{
+    // Keep landmarks beyond the guardrails as the road bends. A distant
+    // parallax layer advances more slowly than the roadside scenery.
+    const leg=routeAt(Math.max(0,frame.distance-260))
+    const left=leg.remaining-260
+    district.visible=left<840
+    if(!district.visible)return
+    if(previous!==leg.index){
+      assemble(leg)
+      previous=leg.index
+    }
+    const z=164+.55*left
+    district.position.set(frame.x(z),frame.y(z),-z)
+    district.rotation.y=-frame.yaw(z)
+    // Buildings never grow out of the ground. At the far end of this
+    // approach atmospheric fog already hides the district.
+    district.visible=z<620
+  }
 }
 
 function gantries(scene) {
-  const signs=['Freiburg','Freiburg-Nord','Freiburg-Mitte','Freiburg-Süd','Bad Krozingen','Basel'].map(city=>directionSign(city,'5'))
+  const sign=directionSign()
+  const city=cityApproach(scene)
+  let lastIndex=-1
   const group = new T.Group()
   const steel=new T.MeshStandardMaterial({color:0x898783,roughness:.65,metalness:.6})
   const concrete=new T.MeshStandardMaterial({color:0x928c81})
@@ -234,7 +413,7 @@ function gantries(scene) {
   beam(group,5,7.15,0,16.9,.45,.65)
   beam(group,5,8,0,16.9,.08,.08)
   for(let x=-3.2;x<=13.45;x+=1.36)beam(group,x,7.65,0,.045,.8,.046)
-  const face=new T.MeshBasicMaterial({map:signs[0]})
+  const face=new T.MeshBasicMaterial({map:sign.texture})
   beam(group,3.75,7.06,.372,11.25,2.34,.12,face)
   scene.add(group)
   const bridge=new T.Group()
@@ -270,8 +449,12 @@ function gantries(scene) {
   }
   return frame=>{
     const distance=frame.distance
+    city(frame)
     const index=Math.floor((distance+530)/615)
-    face.map=signs[index%signs.length]
+    if(index!==lastIndex) {
+      sign.paint(97+index*615)
+      lastIndex=index
+    }
     locate(group,frame,97+index*615-distance)
     locate(bridge,frame,(1420-distance%1035)%1035-27)
   }
@@ -316,14 +499,16 @@ function roadside(scene) {
       group.visible=z<315
       if(!group.visible)return
       if(sequence!==last) {
-        ctx.fillStyle='#063c83'
+        const distance=frame.distance+z
+        const route=routeAt(distance)
+        ctx.fillStyle=signColor(route.country)
         ctx.fillRect(0,0,canvas.width,canvas.height)
         ctx.strokeStyle=ctx.fillStyle='#fffef2'
         ctx.lineWidth=w>2?9:4
         ctx.beginPath()
         ctx.roundRect(6,6,canvas.width-12,canvas.height-12,14)
         ctx.stroke()
-        paint(ctx,sequence)
+        paint(ctx,sequence,route,distance)
         map.needsUpdate=true
         last=sequence
       }
@@ -331,31 +516,43 @@ function roadside(scene) {
       group.rotation.y=-frame.yaw(z)-.12
     }
   }
-  const kmSign=board(1.05,.86,(ctx,n)=>{
+  const kmSign=board(1.05,.86,(ctx,n,route)=>{
     ctx.textAlign='center'
     ctx.font='bold 50px Arial'
-    ctx.fillText('A 5',95,61)
+    ctx.fillText(route.road,95,61,153)
     ctx.font='bold 49px Arial'
-    ctx.fillText((718.4+(n%640)*.5).toFixed(1).replace('.',','),95,126)
+    ctx.fillText((route.index===0?718.4+route.passed:route.passed).toFixed(1).replace('.',','),95,126,160)
   })
-  const destinations=board(5.1,3.55,(ctx,n)=>{
+  const destinations=board(5.1,3.55,(ctx,n,route,distance)=>{
     ctx.textAlign='left'
     ctx.font='bold 78px Arial'
-    const names=['Basel','Müllheim','Freiburg']
-    const distance=[92,56,28]
-    for(let i=0;i<names.length;i++){
-      ctx.fillText(names[i],62,271+i*143)
-      ctx.fillText(String(distance[i]-n%13*2),750,271+i*143)
+    const rows=boardAt(distance)
+    rows.forEach(([name,km],i)=>{
+      ctx.fillText(name,62,271+i*143,640)
+      ctx.textAlign='right'
+      ctx.fillText(String(km),851,271+i*143,150)
+      ctx.textAlign='left'
+    })
+    roadShield(ctx,route,146,101,165,99)
+    if(route.road==='A 5'&&route.country==='DE'&&['Basel','Breisgau'].includes(route.city)) {
+      ctx.fillStyle='#096644'
+      ctx.fillRect(667,54,184,94)
+      ctx.lineWidth=6
+      ctx.strokeRect(667,54,184,94)
+      ctx.fillStyle='#fffef2'
+      ctx.textAlign='center'
+      ctx.font='bold 64px Arial'
+      ctx.fillText('E 35',759,124)
+      return
     }
-    ctx.lineWidth=6
-    ctx.strokeRect(56,44,124,91)
-    ctx.fillText('5',97,116)
-    ctx.fillStyle='#08704b'
-    ctx.fillRect(661,44,192,91)
-    ctx.strokeRect(661,44,192,91)
-    ctx.fillStyle='#fff'
-    ctx.font='bold 64px Arial'
-    ctx.fillText('E 35',691,113)
+    ctx.fillStyle='#fffef2'
+    ctx.beginPath()
+    ctx.ellipse(771,99,81,48,0,0,Math.PI*2)
+    ctx.fill()
+    ctx.fillStyle='#1f2732'
+    ctx.textAlign='center'
+    ctx.font='bold 62px Arial'
+    ctx.fillText(({DE:'D',AT:'A',IT:'I',FR:'F',ES:'E',PT:'P',BE:'B',LU:'L',HU:'H',SI:'SLO'})[route.country]||route.country,771,121,132)
   })
 
   // Sections of acoustic fencing follow the curve, with the panels

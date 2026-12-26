@@ -38,6 +38,7 @@ function grainMap() {
 function roadSurface(gravel) {
   return new T.ShaderMaterial({
     uniforms: {
+      wet:{value:0},cloud:{value:0},snow:{value:0},rear:{value:Array.from({length:4},()=>new T.Vector2())},
       aggregate:{value:gravel}, bridge:{value:0}, gantry:{value:0}, grain: {value:grainMap()}, travel: {value:0}, playerX: {value:0}, flash: {value:0},
     },
     vertexShader: `
@@ -48,7 +49,8 @@ function roadSurface(gravel) {
       }`,
     fragmentShader: `
       uniform sampler2D grain, aggregate;
-      uniform float bridge, gantry;
+      uniform float bridge, gantry, wet, cloud, snow;
+      uniform vec2 rear[4];
       uniform float travel, playerX, flash;
       varying vec2 road;
       float noiseAt(vec2 p) { return texture2D(grain, p).r - .5; }
@@ -86,7 +88,7 @@ function roadSurface(gravel) {
         base -= .029 * line(seam,.024) + .025*line(seam+.077,.038);
         base += .028*cos(stripe*1.67) - .032*tire;
         base += (.054+.028*fine)*smoothstep(8.,210.,z);
-        base += vec3(.32,.204,.095) * shimmer * (.8+grit*.44);
+        base += vec3(.32,.204,.095) * shimmer * (.8+grit*.44)*(1.-cloud);
         base -= .07 * (1.-smoothstep(-.4,.4,distanceFromEdge));
         base -= .023*line(stripe+.09+.016*fine,.014);
         float atDash = abs(mod(s+3.,18.)-9.);
@@ -98,8 +100,35 @@ function roadSurface(gravel) {
           base += grit*.15 + fine*.1 + dust*.11 + .16*noiseAt(p*.00057);
           base *= .66+.31*smoothstep(-.8,1.0,cos(x*1.23+s*.079)+.8*dust);
         }
+        if(wet>.001){
+          // Broad sky reflection at grazing angles. Wheel tracks break up the
+          // puddles. Reflected lights project towards the trailing camera.
+          float pool=smoothstep(-.23,.29,dust+.68*wear+.22*fine+.42*rock);
+          float angle=1.-clamp(3./(abs(z+6.)+2.7),0.,1.);
+          float fresnel=angle*angle*angle;
+          vec3 roadSky=vec3(.36,.456,.55)+vec3(.2,.19,.16)*exp(-.10*abs(x-playerX+z*.24));
+          vec3 wetBase=base*vec3(.52,.61,.71);
+          float glossy=.325+.325*pool+.1*grit-.12*tire;
+          wetBase=mix(wetBase,roadSky,clamp((.16+fresnel)*glossy,0.,.86));
+          wetBase+=vec3(.13,.14,.15)*(.72*rock+.30*dust+grit);
+          if(asphalt>0.){
+            base=mix(base,wetBase,wet*(1.-.77*paint));
+            for(int i=0;i<4;i++){
+              float dz=rear[i].y-z;
+              float dx=abs(x-rear[i].x+(rear[i].x-playerX)*dz/max(4.,rear[i].y+7.));
+              float glint=1.-smoothstep(.028,.21+.034*max(0.,dz),abs(dx-.71+.062*fine));
+              base+=vec3(.7,.058,.022)*wet*glint*step(0.,dz)*(1.-smoothstep(0.,11.,dz))*(.45+.32*grit+.18*pool);
+            }
+          }
+        }
+        if(snow>.001){
+          float shoulder=1.-smoothstep(-.30,.09,distanceFromEdge+.15*dust+.09*fine);
+          float drift=clamp(.05+.22*dust+.16*fine+.15*rock+.06*abs(stripe)-.24*tire,0.,.28);
+          float frost=max(shoulder,drift*(1.-paint));
+          base=mix(base,vec3(.81,.875,.94)+.075*grit+.05*fine+.09*rock+.034*dust,snow*frost);
+        }
         // Long, intermittent shadows across the surface from roadside vegetation.
-        base *= mix(vec3(.64,.721,.85),vec3(1.09,1.019,.977),light);
+        base *= mix(vec3(.64,.721,.85),vec3(1.09,1.019,.977),mix(light,.61,cloud));
         float pier = abs(z-bridge+3.7);
         float steel = abs(z-gantry+11.);
         float shadeMask = (1.-smoothstep(4.5,5.4,pier)) + (1.-smoothstep(1.3,1.8,steel)) * smoothstep(1.,3.,x);
@@ -107,10 +136,11 @@ function roadSurface(gravel) {
         float rail = smoothstep(-2.01,-1.92,x)*(1.-smoothstep(-1.58,-1.47,x));
         float postDist = abs(mod(s+5.+(x+2.7)*2.5,4.)-2.);
         float post = line(postDist,.078)*smoothstep(-2.72,-2.61,x)*(1.-smoothstep(-1.55,-1.47,x));
-        base *= 1.-light*(.28*rail+.23*post*(1.-rail));
+        base *= 1.-light*(1.-cloud*.7)*(.28*rail+.23*post*(1.-rail));
         float beam = exp(-pow(abs((x-playerX)/(.65+.16*max(z,0.))),2.));
         base += vec3(.42,.52,.62)*flash*beam*smoothstep(2.,6.,z)*(1.-smoothstep(8.,60.,z));
-        base = mix(base, vec3(.84,.777,.69),smoothstep(55.,554.,z));
+        vec3 mist=mix(vec3(.84,.777,.69),mix(vec3(.53,.60,.68),vec3(.82,.87,.92),snow),cloud);
+        base = mix(base,mist,smoothstep(55.-cloud*18.,554.-cloud*263.,z));
         gl_FragColor = sRGBTransferEOTF(vec4(base,1.));
       }`,
   })
@@ -179,6 +209,23 @@ export function buildRoad(scene,gravel,wood) {
   const obj=new T.Object3D()
   const centres=[],levels=[]
   return (frame,run)=>{
+    const {wet,cloud,snow}=scene.userData.weather
+    const u=surface.uniforms
+    u.wet.value=wet
+    u.cloud.value=cloud
+    u.snow.value=snow
+    metal.color.setRGB(1-.21*cloud,1-.08*cloud,1)
+    if(wet>.001){
+      const rear=u.rear.value
+      rear[0].set(run.x,-2.36)
+      let count=1
+      for(const car of run.cars){
+        if(car.z<0||car.z>67)continue
+        rear[count++].set(car.x,car.z-car.length*.5)
+        if(count===4)break
+      }
+      while(count<4)rear[count++].set(-100,-100)
+    }
     surface.uniforms.travel.value=frame.distance%18000
     surface.uniforms.bridge.value=(1420-frame.distance%1035)%1035-27
     surface.uniforms.gantry.value=97+Math.floor((frame.distance+530)/615)*615-frame.distance
@@ -233,12 +280,25 @@ function verge(scene,side,wood) {
   geo.setAttribute('uv',uv)
   geo.setIndex(indices)
   const mesh=new T.Mesh(geo,new T.MeshBasicMaterial({map:wood,side:T.DoubleSide,color:0xdfdbcb}))
+  const coat={value:0}
+  mesh.material.onBeforeCompile=shader=>{
+    shader.uniforms.coat=coat
+    shader.fragmentShader='uniform float coat;\n'+shader.fragmentShader.replace('#include <map_fragment>',`
+      #include <map_fragment>
+      vec3 hills=diffuseColor.rgb;
+      float fine=dot(hills,vec3(.25,.68,.07));
+      float layer=smoothstep(.005,.14,fine+.09*(1.-vMapUv.y));
+      vec3 snowfield=vec3(.53,.65,.77)*(.51+.51*layer+.36*fine);
+      diffuseColor.rgb=mix(hills,snowfield,coat*(.69+.31*layer));
+    `)
+  }
   mesh.frustumCulled=false
   scene.add(mesh)
   const edge=side>0?12.85:19.38
   const offsets=[0,3,7,10]
   const heights=[0,.23,.69,1]
   return frame=>{
+    coat.value=scene.userData.weather.snow
     for (let i=0;i<zs.length;i++){
       const z=zs[i], s=frame.distance+z
       const forest=.52+.36*Math.sin(s*.013+side)+.17*Math.sin(s*.033)

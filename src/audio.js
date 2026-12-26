@@ -96,6 +96,7 @@ export class DriveAudio {
     road.start()
     this.wind = this.noiseLayer(road, 'lowpass', 550, 0.68)
     this.tires = this.noiseLayer(road, 'bandpass', 1060, 0.88)
+    this.shower = this.noiseLayer(road, 'bandpass', 4800, .54)
     this.turbo = this.noiseLayer(road, 'bandpass', 1350, 9)
 
     const harmonics = new Float32Array([
@@ -135,7 +136,7 @@ export class DriveAudio {
     return { band, level }
   }
 
-  update(run, braking, gas) {
+  update(run, braking, gas, weather) {
     if (!this.enabled || !this.ctx || run.crashed) return
     const t = this.ctx.currentTime
     const speed = Math.min(1, run.speed / 465)
@@ -182,8 +183,10 @@ export class DriveAudio {
     fade(this.turbo.level.gain, 0.14 * load * load, t, 0.13)
     fade(this.wind.band.frequency, 360 + 610 * speed, t, 0.1)
     fade(this.wind.level.gain, 0.14 + 0.46 * speed * speed, t, 0.1)
-    fade(this.tires.band.frequency, 680 + 660 * speed, t)
-    fade(this.tires.level.gain, 0.085 + 0.092 * speed + (braking ? 0.11 : 0), t)
+    const wet=weather?.wet||0
+    fade(this.shower.level.gain, (weather?.rain||0)*(.105+.12*speed), t, .2)
+    fade(this.tires.band.frequency, 680 + 660 * speed + wet*1830, t)
+    fade(this.tires.level.gain, 0.085 + 0.092 * speed + wet*.15 + (braking ? 0.11 : 0), t)
     this.passBy(run, t)
   }
 

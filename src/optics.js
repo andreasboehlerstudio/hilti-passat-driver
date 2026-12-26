@@ -7,11 +7,21 @@ export function makeLens(renderer,profile){
   const camera=new T.OrthographicCamera(-1,1,1,-1,0,1)
   const target=new T.WebGLRenderTarget(1,1,{samples:profile.samples})
   const dimensions=new T.Vector2()
+  const point=new T.Vector3()
+  const mvp=new T.Matrix4()
+  const bounds=new T.Box3()
+  // Keep the focus region attached to the moving estate instead of the HUD.
+  const body=new T.Box3(new T.Vector3(-.98,.02,-2.05),new T.Vector3(.98,1.54,2.44))
+  const handheld=matchMedia('(any-pointer: coarse)')
   const uniforms={
     frame:{value:target.texture},
     sun:{value:new T.Vector2()},
     aspect:{value:1},
     velocity:{value:0},
+    daylight:{value:1},
+    centre:{value:new T.Vector2()},
+    focus:{value:new T.Vector4()},
+    resolution:{value:dimensions},
     taps:{value:8},
   }
   const lens=new T.ShaderMaterial({
@@ -23,7 +33,7 @@ export function makeLens(renderer,profile){
       varying float visibility;
       uniform sampler2D frame;
       uniform vec2 sun;
-      uniform float aspect;
+      uniform float aspect,daylight;
       void main(){
         // Estimate the exposed part of the solar disc once per screen corner.
         float exposed=0.;
@@ -34,7 +44,7 @@ export function makeLens(renderer,profile){
           exposed+=smoothstep(.59,.94,dot(sampleCol,vec3(.46,.45,.09)));
         }
         vec2 clip=abs(sun-.5);
-        visibility=exposed/12.*(1.-smoothstep(.48,.53,max(clip.x,clip.y)));
+        visibility=daylight*exposed/12.*(1.-smoothstep(.48,.53,max(clip.x,clip.y)));
         st=uv;
         gl_Position=vec4(position.xy,0.,1.);
       }
@@ -46,21 +56,35 @@ export function makeLens(renderer,profile){
       varying float visibility;
       uniform float aspect,velocity;
       uniform int taps;
+      uniform vec2 centre,resolution;
+      uniform vec4 focus;
       void main(){
-        vec2 centre=vec2(.5,.63);
-        vec2 dir=st-centre;
-        float edge=smoothstep(.19,.62,abs(dir.x)*min(1.5,aspect*.8)+abs(dir.y)*.18);
-        float nearRoad=1.0-smoothstep(.01,.18,st.y);
-        vec2 motion=dir*(edge+.24*nearRoad)*velocity;
         vec3 col=texture2D(frame,st).rgb;
-        if(length(motion)>.0005){
-          float jitter=fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.5453)-.5;
-          for(int i=0;i<12;i++){
-            if(i>=taps)break;
-            float pos=(float(i)+.5+jitter)/float(taps)-.5;
-            col+=texture2D(frame,st+motion*pos).rgb;
+        if(velocity>0.){
+          // Approximate optical flow from forward motion. Nearby shoulders
+          // and tarmac cross the frame fastest, distant vehicles stay clear.
+          vec2 dir=st-centre;
+          float side=smoothstep(.15,.55,abs(dir.x));
+          float road=smoothstep(.09,.64,-dir.y);
+          vec2 box=(abs(st-focus.xy)-focus.zw)*vec2(aspect,1.);
+          float freeSpace=smoothstep(.002,.059,max(box.x,box.y));
+          float flow=mix(side,.85+.15*side,road)*freeSpace;
+          vec2 trail=dir*velocity*flow;
+          vec2 pixels=trail*resolution;
+          if(dot(pixels,pixels)>1.){
+            // Stratify the exposure across subpixels. The pattern is stable
+            // over time, including on mobile with only a few texture reads.
+            float jitter=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
+            float weight=1.;
+            for(int i=0;i<12;i++){
+              if(i>=taps)break;
+              float t=(float(i)+jitter)/float(taps)-.5;
+              float w=1.-1.9*t*t;
+              col+=w*texture2D(frame,st+trail*t).rgb;
+              weight+=w;
+            }
+            col/=weight;
           }
-          col/=float(taps+1);
         }
         float luma=dot(col,vec3(.2126,.7152,.0722));
         col=mix(vec3(luma),col,1.095);
@@ -84,24 +108,64 @@ export function makeLens(renderer,profile){
     `,
   })
   stage.add(new T.Mesh(new T.PlaneGeometry(2,2),lens))
-  return (scene,view,alignment,speed)=>{
+  function render(scene,view,alignment,speed,player,sunStrength){
+    const weather=scene.userData.weather
+    const cover=Math.max(weather?.rain??0,weather?.snow??0)
+    uniforms.daylight.value=T.MathUtils.clamp(sunStrength ?? (1-cover),0,1)
     renderer.getDrawingBufferSize(dimensions)
     if(target.samples!==profile.samples){
       target.dispose()
       target.samples=profile.samples
     }
     target.setSize(dimensions.x,dimensions.y)
-    uniforms.taps.value=profile.compact ? 4 : profile.mode==='ultra' ? 12 : 8
+    const mobile=handheld.matches&&Math.min(innerWidth,innerHeight)<=1024
+    const ultra=profile.mode==='ultra'
+    uniforms.taps.value=profile.compact ? 4 : mobile ? (ultra?8:5) : (ultra?12:9)
     const fov=Math.tan(view.fov*Math.PI/360)
     const angle=-view.rotation.x-alignment.elevation
     const y=Math.tan(angle+Math.atan(.156))
     const x=Math.tan(alignment.sunX-alignment.heading+view.rotation.y)*(Math.cos(angle)+y*Math.sin(angle))
     uniforms.sun.value.set(.5+.5*x/(fov*view.aspect),.5+.5*y/fov)
     uniforms.aspect.value=view.aspect
-    uniforms.velocity.value=profile.motion.matches ? 0 : speed===0 ? .001 : .007+.027*speed/465
+    const strength=profile.compact ? .59 : mobile ? .83 : 1
+    const exposure=T.MathUtils.clamp((speed-105)/360,0,1)
+    uniforms.velocity.value=profile.motion.matches||speed<=0 ? 0 :
+      strength*(.004+.073*Math.pow(exposure,1.24))
+    if(uniforms.velocity.value){
+      view.updateMatrixWorld()
+      point.copy(view.position)
+      point.z-=100
+      point.project(view)
+      uniforms.centre.value.set(.5+.5*point.x,.5+.5*point.y)
+      if(player){
+        player.updateWorldMatrix(true,false)
+        mvp.multiplyMatrices(view.projectionMatrix,view.matrixWorldInverse)
+        mvp.multiply(player.matrixWorld)
+        bounds.copy(body).applyMatrix4(mvp)
+        const {min,max}=bounds
+        uniforms.focus.value.set(.5+.25*(min.x+max.x),.5+.25*(min.y+max.y),
+          .25*(max.x-min.x),.25*(max.y-min.y))
+      }else uniforms.focus.value.set(.5,.32,.25/Math.max(.7,view.aspect),.24)
+    }
     renderer.setRenderTarget(target)
     renderer.render(scene,view)
     renderer.setRenderTarget(null)
     renderer.render(stage,camera)
   }
+
+  // Sample several road wavelengths rather than adding random shake per frame.
+  // Position, pitch and roll stay coherent while braking, pausing and replaying.
+  render.shake=(view,run)=>{
+    if(profile.motion.matches||run.speed<155)return
+    const a=T.MathUtils.clamp((run.speed-155)/310,0,1)**1.35*(profile.compact ? .54 : 1)
+    const s=run.distance
+    const ripple=Math.sin(s*.279)+.39*Math.sin(s*.441+1.6)+.19*Math.sin(s*.631)
+    const sway=Math.sin(s*.138+.36)+.46*Math.sin(s*.311-1.)
+    view.position.y+=a*.008*ripple
+    view.position.x+=a*.004*sway
+    view.rotation.x+=a*.00095*(.56*ripple+.44*Math.sin(s*.188))
+    view.rotation.y+=a*.00055*sway
+    view.rotation.z+=a*.00115*Math.sin(s*.131+ripple*.31)
+  }
+  return render
 }

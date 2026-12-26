@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { createWeather } from './weather.js'
 import { graphicsProfile } from './device.js'
 import {makeLens} from './optics.js'
 import { createPassat, updatePassat } from './passat.js'
@@ -160,6 +161,8 @@ export async function createDrive(canvas,mode='auto') {
   const light=new T.SpotLight(0xdbf4ff,0,130,.235,.63,1.22)
   scene.add(light,light.target)
   const addShadow=shadowMaker()
+  const weather=createWeather(scene,profile)
+  let climate='auto'
   let player
   const models=new Map()
   function switchCar(){
@@ -214,6 +217,8 @@ export async function createDrive(canvas,mode='auto') {
     frame.sunX=T.MathUtils.clamp(-.33*camera.aspect+.087,-.262,-.065)
     const sunBearing=frame.sunX-frame.heading
     sun.position.set(17*Math.sin(sunBearing),4.3,-17*Math.cos(sunBearing))
+    const sky=weather(run,camera,climate,shot,canvas.height)
+    const overcast=sky.cloud
     road(frame,run)
     cars(frame,run)
     const lean = Math.min(1,Math.max(-1,(run.x-previous)/Math.max(.001,dt)/12))
@@ -234,10 +239,11 @@ export async function createDrive(canvas,mode='auto') {
     const density=.52+.36*Math.sin(roadside*.013-1)+.17*Math.sin(roadside*.033)
     const shade=Math.sin(run.distance*.055-run.x*.077)+.32*Math.sin(run.distance*.421-run.x*.68)
     const direct=daylight*(1-.64*T.MathUtils.smoothstep(density,.21,.65)*(1-T.MathUtils.smoothstep(shade,-1.1,-.38)))
-    sun.intensity=.22+3.83*direct
-    hemi.intensity=.79+daylight*.64
-    bounce.intensity=.43+.39*direct
-    scene.environmentIntensity=.51+.29*daylight
+    sun.intensity=(.22+3.83*direct)*(1-.992*overcast)
+    hemi.intensity=.79+daylight*.64+.25*overcast+.43*sky.snow
+    hemi.color.setRGB(.91-.24*overcast,.90-.11*overcast,1)
+    bounce.intensity=(.43+.39*direct)*(1-.64*overcast)
+    scene.environmentIntensity=(.51+.29*daylight)*(1-.45*overcast+.18*sky.snow)
     const boost=T.MathUtils.clamp((run.speed-204)/261,0,1)
     const narrow=Math.max(0,1.37-camera.aspect)
     const motion=profile.motion.matches ? 0 : 1
@@ -260,9 +266,12 @@ export async function createDrive(canvas,mode='auto') {
       const yaw=Math.atan2(x,z)+Math.atan((portrait ? .015 : .361)*tan*camera.aspect)
       camera.rotation.set(-Math.atan2(height-.78,Math.hypot(x,z))+(portrait?.055:.115)*tan,yaw,0)
     }
+    if(!shot)lens.shake(camera,run)
     scenery(frame,camera)
-    lens(scene,camera,frame,shot ? 0 : run.speed)
+    lens(scene,camera,frame,shot ? 0 : run.speed,player,1-overcast)
+    return sky
   }
+  draw.setWeather=mode=>{climate=mode}
   draw.setQuality=next=>{
     if(profile.mode===next)return
     Object.assign(profile,graphicsProfile(next))

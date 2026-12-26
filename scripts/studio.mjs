@@ -66,7 +66,7 @@ async function handle(path,data){
 const server=createServer(async(req,res)=>{
   res.setHeader('Cache-Control','no-store')
   res.setHeader('Referrer-Policy','no-referrer')
-  res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'")
+  res.setHeader('Content-Security-Policy',"default-src 'none'; img-src https://andreasboehlerstudio.github.io; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'")
   if(req.headers.host!==server.address().address+':'+server.address().port)return res.writeHead(403).end()
   if(req.method==='GET'&&req.url==='/')return res.writeHead(200,{'Content-Type':'text/html;charset=utf-8'}).end(page)
   if(req.method!=='POST'||req.headers.origin!==base||req.headers.authorization!=='Bearer '+token)return res.writeHead(403).end()

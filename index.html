@@ -30,7 +30,7 @@
   </svg>
   <canvas id="world" aria-label="Autobahn mit rotem HILTI-Passat"></canvas>
   <div id="cover"></div>
-  <div id="intro"><img src="./studio.png" alt="Andreas Boehler Studio"></div>
+  <div id="intro"><img src="./studio.svg" alt="Andreas Boehler Studio"></div>
   <div id="tools">
     <button class="icon" id="graphics" aria-label="Grafik einstellen" title="Grafik einstellen"><svg><use href="#tune"/></svg></button>
     <button class="icon" id="sound" aria-label="Ton ausschalten"><svg><use href="#volume"/></svg></button>
@@ -38,7 +38,7 @@
     <button class="icon" id="pauseGame" aria-label="Pause"><svg><use href="#pause"/></svg></button>
   </div>
   <main id="menu">
-    <img class="studio" src="./studio.png" alt="Andreas Boehler Studio">
+    <img class="studio" src="./studio.svg" alt="Andreas Boehler Studio">
     <div class="menu-main">
       <h1><img src="./hilti.svg" alt="HILTI"><span>Passat</span><span>Driver<i></i></span></h1>
       <button class="primary" id="start"><span>Fahrt starten</span><svg><use href="#go"/></svg></button>
@@ -48,7 +48,7 @@
         <button id="newsMenu"><svg><use href="#envelope"/></svg>Newsletter</button>
       </div>
     </div>
-    <footer><span class="route">A 5</span> Richtung Freiburg <b></b> <span id="record">Endlosfahrt</span></footer>
+    <footer><span class="route">A 5</span> Breisgau – Basel <b></b> <span id="record">Endlosfahrt</span></footer>
   </main>
 
   <div id="hud">
@@ -57,6 +57,7 @@
       <div><strong id="points">0</strong><em id="combo">×1</em></div>
       <span id="bonus"></span>
     </div>
+    <div id="navigation"><b id="routeNumber">A 5</b><span id="destination">Basel</span><small id="distance">92 km</small><i id="progress"></i></div>
     <div id="notice"></div>
     <div id="flashInfo"><svg viewBox="0 0 32 22"><use href="#headlight"/></svg><span><kbd>Leertaste</kbd> Lichthupe</span></div>
     <div id="dial"><svg viewBox="0 0 240 240" id="arc"></svg><strong id="speed">204</strong><small>km/h</small></div>
@@ -88,12 +89,18 @@
           <div><span>Lichthupe</span><b>Leertaste</b></div>
           <div><span>Pause</span><b>Esc</b></div>
         </div>
-        <p>Der Passat beschleunigt von selbst. Jedes erfolgreiche Freiblinken erhöht deinen Multiplikator bis ×8. Eine Kollision beendet die Fahrt.</p>
+        <p>Der Passat beschleunigt von selbst. Jedes erfolgreiche Freiblinken erhöht deinen Multiplikator bis ×8. Eine Kollision beendet die Fahrt.</p><p>Auf der Europatour sind die Etappen verkürzt. Die Schilder zeigen Kartenkilometer, dein Ergebnis zählt die gefahrene Strecke. Unter Grafik kannst du das Wetter auswählen.</p>
       </div>
       <div id="quality" hidden>
         <button data-quality="auto"><b>Automatisch</b><span>Die Auflösung passt sich beim Fahren an.</span></button>
         <button data-quality="ultra"><b>Ultra</b><span>Maximale Details und vierfache Kantenglättung. Benötigt mehr Grafikleistung und Akku.</span></button>
         <button data-quality="eco"><b>Sparsam</b><span>Weniger Effekte für längere Akkulaufzeit.</span></button>
+        <fieldset id="weather"><legend>Wetter</legend>
+          <button data-weather="auto">Wechselnd</button>
+          <button data-weather="clear">Sonne</button>
+          <button data-weather="rain">Regen</button>
+          <button data-weather="snow">Schnee</button>
+        </fieldset>
       </div>
       <div id="board" hidden>
         <div class="board-top">Online · Top 30<button id="reload">Aktualisieren</button></div>

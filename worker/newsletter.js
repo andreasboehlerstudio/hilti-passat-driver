@@ -17,9 +17,9 @@ function actionPage(action,message) {
   const script='<script>const f=document.querySelector("form");if(f&&location.hash){f.elements.token.value=location.hash.slice(1);f.querySelector("button").disabled=false;history.replaceState(null,"",location.pathname)}<\/script>'
   return new Response(`<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Newsletter · HILTI Passat Driver</title>
   <style>body{display:grid;min-height:100dvh;place-items:center;margin:0;background:#101114;color:white;font:16px/1.5 system-ui}main{border-top:5px solid #e50625;width:min(78vw,440px);padding:28px;background:#1e2025}h1{font:bold italic 33px/1 sans-serif;margin-bottom:26px}small{letter-spacing:.1em}button{background:#e50625;color:white;border:0;padding:14px 21px;font:inherit;font-weight:bold;cursor:pointer}a{color:#eee}p{color:#dfdfe2}button:disabled{opacity:.45}</style></head>
-  <body><main><small>ANDREAS BOEHLER STUDIO</small><h1>HILTI PASSAT DRIVER</h1>
+  <body><main><img width="166" alt="Andreas Boehler Studio" src="${game}studio.svg"><h1>HILTI PASSAT DRIVER</h1>
   ${message?'<p>'+message+'</p>':form+script}<a href="${game}">Zurück zum Spiel</a></main></body></html>`,{
-    headers:{...noStore,'Content-Type':'text/html;charset=UTF-8','Content-Security-Policy':"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"}
+    headers:{...noStore,'Content-Type':'text/html;charset=UTF-8','Content-Security-Policy':"default-src 'none'; img-src https://andreasboehlerstudio.github.io; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"}
   })
 }
 

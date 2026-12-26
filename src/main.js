@@ -2,6 +2,7 @@ import { createRun, step, LEFT, RIGHT, GAS, BRAKE, FLASH, HZ } from './sim.js'
 import { DriveAudio } from './audio.js'
 import { getBoard, buildReplay, submitScore, subscribe } from './leaderboard.js'
 import { attachTouch } from './device.js'
+import { routeAt } from './route.js'
 import { createDrive } from './drive.js'
 
 const el=id=>document.getElementById(id)
@@ -12,11 +13,13 @@ const audio=new DriveAudio()
 const controls=new Map()
 const flashButton=document.querySelector('[data-key="16"]')
 const scorePanel=document.querySelector('.score')
-let quality='auto'
+let quality='auto', weather='auto'
 let screen='intro', sound=true, best=0n, run, seed, inputs, pulse=0, lastMask=0
 let draw, loading, lastTime, remainder=0
 let pendingFrame=0
 try{
+  const storedSky=localStorage.getItem('hpd.weather')
+  if(['auto','clear','rain','snow'].includes(storedSky))weather=storedSky
   const saved=localStorage.getItem('hpd.graphics')
   if(['auto','ultra','eco'].includes(saved))quality=saved
   best=BigInt(localStorage.getItem('hpd.best')||'0')
@@ -65,7 +68,7 @@ function queueShowcase(){
     const demo=createRun(100+index)
     demo.cars=demo.cars.filter(car=>car.z>55)
     const start=performance.now()
-    const offset=index%2===0 ? (innerWidth<innerHeight ? 744 : 506) : 1980
+    const offset=[innerWidth<innerHeight?235:142,1860,3520,1110,75080,110290][index%6]
     let previous=start-50
     function track(now){
       if(screen!=='menu'||document.hidden)return stopShowcase()
@@ -99,7 +102,15 @@ function skip(){if(screen==='intro')menu()}
 el('intro').onclick=skip
 setTimeout(skip,1900)
 const qualityOptions=document.querySelectorAll('[data-quality]')
+const weatherOptions=document.querySelectorAll('[data-weather]')
+for(const button of weatherOptions)button.onclick=()=>{
+  weather=button.dataset.weather
+  saveLocal('weather',weather)
+  highlightQuality()
+  draw?.setWeather(weather)
+}
 function highlightQuality(){
+  for(const button of weatherOptions)button.setAttribute('aria-pressed',String(button.dataset.weather===weather))
   for(const button of qualityOptions){
     button.setAttribute('aria-pressed',String(button.dataset.quality===quality))
   }
@@ -283,8 +294,18 @@ for(let i=0;i<=58;i++){
   ticks.push(tick)
   el('arc').append(tick)
 }
-let lit=-1
+let lit=-1,previousRoute=''
 function hud(){
+  const target=routeAt(run.distance)
+  const key=target.city+target.km+target.road+target.country
+  if(key!==previousRoute){
+    el('routeNumber').textContent=target.road
+    el('routeNumber').style.background=['CH','IT','SI','HR','SK'].includes(target.country)?'#086543':'#12569d'
+    el('destination').textContent=target.city
+    el('distance').textContent=target.km+' km'
+    previousRoute=key
+  }
+  el('progress').style.transform='scaleX('+target.progress+')'
   el('points').textContent=points.format(run.score)
   el('combo').textContent='×'+run.combo
   el('speed').textContent=Math.round(run.speed)
@@ -342,14 +363,14 @@ function animate(now){
   }
   const brake=!!(held&BRAKE)
   hud()
-  draw(run,brake,dt)
+  const climate=draw(run,brake,dt)
   if(run.crashed)return finish()
-  audio.update(run,brake,!!(held&GAS))
+  audio.update(run,brake,!!(held&GAS),climate)
   pendingFrame=requestAnimationFrame(animate)
 }
 
 function prepare(){
-  if(!loading)loading=createDrive(el('world'),quality).then(render=>{draw=render;draw.setQuality(quality)})
+  if(!loading)loading=createDrive(el('world'),quality).then(render=>{draw=render;draw.setQuality(quality);draw.setWeather(weather)})
   return loading
 }
 async function start(){

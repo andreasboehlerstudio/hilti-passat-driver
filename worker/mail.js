@@ -43,7 +43,7 @@ function message({ subject, heading, body, action, href = GAME, unsubscribe }) {
         </td></tr>
         <tr><td style="padding:20px 6% 26px;border-top:1px solid #e3e7ed;color:#455164;font:14px/22px Arial,sans-serif;overflow-wrap:anywhere;">
           ${unsubscribe ? `<p style="margin:0 0 14px;"><a href="${escapeHtml(unsubscribe)}" style="${linkStyle}">Newsletter abbestellen</a></p>` : ''}
-          <strong>Andreas Boehler Studio</strong><br>
+          <a href="https://andreasboehler.com/" style="display:inline-block;background:#fff;padding:6px 8px 6px 0;margin:0 0 7px;text-decoration:none;color:#141923;"><img src="${GAME}studio-mail.png" width="196" alt="Andreas Boehler Studio" style="border:0;display:block;width:196px;max-width:100%;height:auto"></a><br>
           <a href="mailto:${SUPPORT}" style="${linkStyle}">${SUPPORT}</a>
         </td></tr>
       </table>
