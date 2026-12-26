@@ -2,7 +2,8 @@ import { HZ } from './sim.js'
 import { LANDMARK_LEAD, routeAt } from './route.js'
 
 const intro = ['dienst', 'termin', 'morgen', 'fahrt']
-const cruising = ['tank', 'koffer', 'dienst', 'morgen', 'fahrt']
+const cruising = ['tank', 'koffer', 'dienst', 'fahrt']
+const voiceUrl = id => './voice/' + id + '.mp3?v=2'
 const indicator = ['blinker', 'hebel', 'links']
 const slow = ['lahm', 'pause']
 const accident = ['blech', 'tor', 'werkstatt', 'probe']
@@ -36,7 +37,7 @@ export class DriverVoice {
     this.offset = stage?.start ?? 0
     this.destination = run.distance + routeAt(this.offset + run.distance).remaining
     this.citySpoken = false
-    this.lastFlash = -Infinity
+    this.singleFlashAt = null
     this.passed = new Set()
     this.passes = -1
     this.remember(run)
@@ -71,8 +72,9 @@ export class DriverVoice {
     if (this.run !== run || this.finished || run.crashed) return
     const tick = run.tick
     const flashed = run.flash > Math.max(0, this.flash - (tick - this.tick) / 15) + .001
-    const double = flashed && tick - this.lastFlash < 1.5 * HZ
-    if (flashed) this.lastFlash = tick
+    // Give the driver a moment to react. A second tap in this window
+    // turns a polite request into a pointed reminder, never two clips.
+    const double = flashed && this.singleFlashAt !== null && tick <= this.singleFlashAt
     const blink = run.indicator && !this.blink
     const slowing = run.slow && !this.slow
     const speedBefore = this.speed
@@ -96,11 +98,20 @@ export class DriverVoice {
     if (tick < this.eventAt) return
     if (slowing) return this.say(slow)
     if (blink) return this.say(indicator)
-    if (double) return this.say(['morse'])
-    if (flashed && run.cars.some(c => c.z > 0 && c.z < 24 && Math.abs(run.x - c.x) < 1.9)) {
-      return this.say(['tuev', 'licht'])
+    if (double) {
+      this.singleFlashAt = null
+      return this.say(['morse'])
     }
-    if (flashed && !this.recent.includes('licht')) return this.say(['licht'])
+    if (flashed) {
+      if (run.cars.some(c => c.z > 0 && c.z < 24 && Math.abs(run.x - c.x) < 1.9))
+        return this.say(['tuev', 'licht'])
+      this.singleFlashAt = tick + Math.round(.48 * HZ)
+    }
+    if (this.singleFlashAt !== null) {
+      if (tick < this.singleFlashAt) return
+      this.singleFlashAt = null
+      if (!this.recent.includes('licht')) return this.say(['licht'])
+    }
     if (overtaken?.flashed && !this.recent.includes('danke')) return this.say(['danke'])
     if (run.speed >= 400 && speedBefore < 400) return this.say(['flug'])
     if (run.speed >= 300 && speedBefore < 300) return this.say(['tempo'])
@@ -122,6 +133,7 @@ export class DriverVoice {
   }
 
   pause() {
+    this.singleFlashAt = null
     const job = this.active
     if (!job) return
     this.active = null
@@ -149,7 +161,7 @@ export class DriverVoice {
   async buffer(id, ctx, signal) {
     let buffer = this.cache.get(id)
     if (!buffer) {
-      const response = await fetch('./voice/' + id + '.mp3', { signal })
+      const response = await fetch(voiceUrl(id), { signal })
       if (!response.ok) throw new Error('Voice unavailable')
       buffer = await ctx.decodeAudioData(await response.arrayBuffer())
       if (signal.aborted) return
@@ -166,6 +178,7 @@ export class DriverVoice {
     const pool = fresh.length ? fresh : lines.filter(id => id !== this.recent.at(-1))
     if (!pool.length) return
     const id = pool[Math.floor(Math.random() * pool.length)]
+    this.singleFlashAt = null
     const { ctx, master } = this.audio
     const when = (ctx?.currentTime ?? 0) + delay
     const job = { controller: new AbortController() }
@@ -176,13 +189,14 @@ export class DriverVoice {
     try {
       // WebViews without Web Audio can still play MP3 via a media element.
       if (!ctx) {
-        const media = job.media = new Audio('./voice/' + id + '.mp3')
+        const media = job.media = new Audio(voiceUrl(id))
         media.volume = .78
         media.onerror = () => { if (this.active === job) this.pause() }
         media.onended = () => {
           if (this.active !== job) return
           this.pause()
           this.cooldown()
+          if (lines === intro) this.eventAt = this.rareAt
         }
         await media.play()
         if (this.active !== job) return
@@ -203,6 +217,7 @@ export class DriverVoice {
         source.disconnect()
         this.audio.duck?.(false)
         this.cooldown()
+        if (lines === intro) this.eventAt = this.rareAt
       }
       this.audio.duck?.(true)
       source.start(Math.max(when, ctx.currentTime))

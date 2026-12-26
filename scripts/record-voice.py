@@ -2,11 +2,11 @@
 
 From the game root with Python 3.11 and FFmpeg (including libmp3lame) on PATH:
   python -m venv qa/tmp-piper/venv
-  qa/tmp-piper/venv/Scripts/python -m pip install piper-tts==1.9.2
+  qa/tmp-piper/venv/Scripts/python -m pip install piper-tts==1.9.2 onnx==1.24.0
   qa/tmp-piper/venv/Scripts/python scripts/record-voice.py
 On Linux/macOS replace Scripts/python with bin/python. Optional arguments are
 individual IDs from lines.json. --check only tests the existing MP3 files.
-Model: Thorsten (German, high), public CC0 speech dataset. Tools and model
+Model: Thorsten Emotional (German, medium), public CC0 speech dataset. Tools and model
 stay in the ignored qa/tmp-piper directory; only the MP3s go to GitHub Pages.
 """
 
@@ -23,8 +23,8 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "public" / "voice"
 TMP = ROOT / "qa" / "tmp-piper"
-MODEL = TMP / "de_DE-thorsten-high.onnx"
-URL = "https://huggingface.co/rhasspy/piper-voices/resolve/main/de/de_DE/thorsten/high/"
+MODEL = TMP / "de_DE-thorsten_emotional-medium.onnx"
+URL = "https://huggingface.co/rhasspy/piper-voices/resolve/main/de/de_DE/thorsten_emotional/medium/"
 SAMPLE_RATE = 22050
 FFMPEG = shutil.which("ffmpeg")
 # Smooth low engine-like rumble, lift the presence band of speech slightly.
@@ -42,7 +42,35 @@ def prepare():
         partial = path.with_suffix(path.suffix + ".part")
         urllib.request.urlretrieve(URL + path.name, partial)
         partial.replace(path)
-    return PiperVoice.load(MODEL, download_dir=TMP)
+    import onnx
+    import onnxruntime as rt
+    from piper_tts.config import PiperConfig
+
+    # Interpolate the built-in expressions in memory, leaving the model intact.
+    # Columns: ordinary, angry, disgusted, amused, surprised. Tense the onset
+    # a little, then let the driver trail off on the last, usually driest part.
+    weights = [
+        [.49, .13, .30, .08, .00],  # 0: matter of fact
+        [.27, .33, .34, .06, .00],  # 1: stuck in traffic
+        [.25, .08, .58, .09, .00],  # 2: worn out
+        [.38, .09, .10, .36, .07],  # 3: mock politeness
+        [.60, .12, .17, .11, .00],  # 4: phone voice
+        [.18, .16, .38, .28, .00],  # 5: sardonic
+        [.32, .12, .15, .02, .39],  # 6: disbelief
+        [.33, .39, .09, .19, .00],  # 7: pushy
+    ]
+    model = onnx.load(str(MODEL))
+    table = next(a for a in model.graph.initializer if a.name == "emb_g.weight")
+    raw = onnx.numpy_helper.to_array(table)
+    combined = np.array(weights, dtype=np.float32) @ raw[[4, 1, 2, 0, 6]]
+    table.CopyFrom(onnx.numpy_helper.from_array(combined, name=table.name))
+    opts = rt.SessionOptions()
+    opts.intra_op_num_threads = 3
+    opts.inter_op_num_threads = 1
+    opts.add_session_config_entry("session.intra_op.allow_spinning", "0")
+    session = rt.InferenceSession(model.SerializeToString(), opts, providers=["CPUExecutionProvider"])
+    config = json.loads(Path(str(MODEL) + ".json").read_text(encoding="utf-8"))
+    return PiperVoice(session=session, config=PiperConfig.from_dict(config), download_dir=TMP)
 
 
 def active(samples):
@@ -53,31 +81,89 @@ def active(samples):
     return hits[0], hits[-1]
 
 
-def speak(voice, text):
+# Each sentence gets its own attitude, length scale, and beat before the
+# next line (ms). Replacing a line in lines.json also updates the recording.
+DIRECTION = {
+    "dienst":    [(5,.79,0)],
+    "termin":    [(1,.83,210), (6,.84,0)],
+    "morgen":    [(3,.85,285), (1,.82,0)],
+    "fahrt":     [(1,.82,205), (5,.91,0)],
+    "licht":     [(3,.86,155), (5,.94,0)],
+    "morse":     [(7,.83,170), (1,.88,0)],
+    "tuev":      [(4,.86,160), (5,.86,0)],
+    "danke":     [(3,.86,190), (5,.875,0)],
+    "blinker":   [(6,.86,168), (5,.78,0)],
+    "hebel":     [(7,.86,145), (5,.86,0)],
+    "links":     [(1,.85,220), (0,.93,0)],
+    "tank":      [(6,.88,190), (5,.85,0)],
+    "blitzer":   [(6,.87,300), (2,.89,0)],
+    "tempo":     [(7,.86,195), (1,.83,0)],
+    "flug":      [(6,.86,210), (5,.87,0)],
+    "porsche":   [(5,.86,0)],
+    "koffer":    [(7,.835,0)],
+    "boxen":     [(6,.84,200), (1,.845,0)],
+    "formel":    [(0,.86,180), (1,.835,0)],
+    "navi":      [(4,.90,270), (2,.81,0)],
+    "stadt":     [(5,.89,0)],
+    "parkplatz": [(3,.84,250), (2,.91,0)],
+    "stempel":   [(4,.88,206), (1,.84,0)],
+    "lahm":      [(1,.85,190), (5,.895,0)],
+    "pause":     [(5,.825,0)],
+    "blech":     [(6,.94,290), (0,.875,0)],
+    "tor":       [(5,.87,155), (7,.83,0)],
+    "werkstatt": [(0,.825,220), (5,.885,0)],
+    "probe":     [(5,.87,200), (0,.9,0)],
+}
+
+# Pitch and articulation relax at the end of the thought. Avoid a
+# mechanical uniform speed/pitch change over the whole recording.
+CONTOURS = {
+    0: [.984, .98, .97, .956, .94],
+    1: [1., 1.015, .995, .965, .955],
+    2: [.98, .97, .96, .945, .936],
+    3: [1.01, .995, .994, .99, .98],
+    4: [.99, .996, .99, .98, .965],
+    5: [.985, .985, .977, .951, .925],
+    6: [.994, .99, .98, .99, 1.014],
+    7: [1., .994, 1.01, .99, .97],
+}
+
+
+def speak(voice, key, text):
     from piper_tts import SynthesisConfig
 
-    # Otherwise eSpeak spells the letters separately before the hyphen.
-    spoken = (text.replace("TÜV-Plakette", "Tühf-Plakette")
-              .replace("Blinkerhebel", "Blinker-Hebel")
-              .replace("Lichthupe", "Licht-Hupe")
-              .replace("Terminerinnerung", "Termin-Erinnerung")
-              .replace("Rennteam", "Renn-Tiem"))
-    config = SynthesisConfig(length_scale=.945, noise_scale=.55, noise_w_scale=.56)
+    spoken = (text.replace("’", "'").replace("Ja, ", "Ja ")
+              .replace("TÜV", "Tühf").replace("passt's", "passts")
+              .replace("spät's", "späts").replace("gibt's", "gibts"))
     rate = voice.config.sample_rate
     chunks = []
-    for chunk in voice.synthesize(spoken, config):
-        samples = chunk.audio_float_array
-        start, end = active(samples)
-        # Tight onsets for a button response; leave a beat before the punchline.
-        samples = samples[max(0, start-int(.032*rate)):end+int(.064*rate)].copy()
-        n = min(len(samples)//2, int(.006*rate))
-        samples[:n] *= np.linspace(0, 1, n)
-        samples[-n:] *= np.linspace(1, 0, n)
-        if chunks:
-            chunks.append(np.zeros(int(.14*rate), dtype=np.float32))
-        chunks.append(samples)
-    samples = np.concatenate(chunks).astype("<f4")
-    return samples.tobytes(), rate
+    cues = DIRECTION.get(key, [])
+    phrases = re.split(r"(?<=[.!?])\s+", spoken)
+    for i, phrase in enumerate(phrases):
+        mood, pace, pause = cues[i] if i < len(cues) else (0, .87, 155)
+        cfg = SynthesisConfig(speaker_id=mood, length_scale=pace, noise_scale=.55,
+                              noise_w_scale=.42)
+        for chunk in voice.synthesize(phrase, cfg):
+            a = chunk.audio_float_array
+            first, last = active(a)
+            a = a[max(0, first-int(.032*rate)):last+int(.058*rate)].copy()
+            ramp = np.linspace(0, 1, min(len(a)//2, int(.004*rate)))
+            a[:len(ramp)] *= ramp
+            a[-len(ramp):] *= ramp[::-1]
+            contour = CONTOURS[mood]
+            pitch = np.interp(np.linspace(0,1,len(a)), np.linspace(0,1,len(contour)), contour)
+            times = np.cumsum(1/pitch)
+            a = np.interp(np.arange(int(times[-1])), times, a)
+            level = .115 if i == 0 else .104
+            a *= level / max(.001, np.sqrt(np.mean(a*a)))
+            chunks.extend([a, np.zeros(round(rate*(pause/1000 if i+1<len(phrases) else .08)))])
+    dry = np.concatenate(chunks)
+    # Very short reflections off the windscreen and dashboard.
+    mix = dry.copy()
+    for seconds, gain in [(.0027,.065), (.0071,.052), (.0115,-.043), (.022,.032)]:
+        k = round(seconds*rate)
+        mix[k:] += dry[:-k] * gain
+    return mix.astype("<f4").tobytes(), rate
 
 
 def process(*args, data=None):
@@ -124,7 +210,7 @@ def main():
     for key in chosen:
         path = OUT / (key + ".mp3")
         if voice:
-            audio, rate = speak(voice, lines[key])
+            audio, rate = speak(voice, key, lines[key])
             tmp = TMP / path.name
             source = ["-f", "f32le", "-ar", str(rate), "-ac", "1", "-i", "pipe:0"]
             # Use integrated loudness before limiting. A one-pass normalizer
