@@ -11,8 +11,8 @@ export function chaseCamera(camera,run,frame,profile){
   const ripple=.003*amount*(.74*Math.sin(run.distance*.24)+.26*Math.sin(run.distance*.37))
   camera.fov=43+(reduced?0:boost*6.2)+narrow*23
   camera.updateProjectionMatrix()
-  camera.position.set(run.x,2.29+.18*boost+narrow*.87+ripple,7.01+1.48*narrow)
-  camera.rotation.set(-(.141+narrow*.064),-frame.yaw(38)*.36,0,'YXZ')
+  camera.position.set(run.x,2.20+.18*boost+narrow*.86+ripple,6.61+1.51*narrow)
+  camera.rotation.set(-(.151+narrow*.064),-frame.yaw(38)*.36,0,'YXZ')
 }
 
 // Turn only the car into the bend. The derivative of the steering curve

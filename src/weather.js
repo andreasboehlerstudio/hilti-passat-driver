@@ -105,11 +105,22 @@ export function createWeather(scene,profile){
   spray.frustumCulled=false
   spray.renderOrder=4
   scene.add(spray)
-  return (run,camera,mode,shot,pixels)=>{
-    weatherAt(run.distance,mode,climate)
+  return (run,camera,mode,shot,pixels,odometer=run.distance)=>{
+    // Use the physical route station, including the selected departure.
+    // The automatic cycle can leave wet roads in cities without dusting
+    // a Mediterranean shoreline with snow. Explicit weather always wins.
+    const landscape=scene.userData.region
+    weatherAt(odometer,mode,climate)
+    if(landscape&&mode==='auto'){
+      const winter=landscape.wintry
+      climate.rain*=1-winter
+      climate.snow=Math.max(winter,climate.snow*(.55*landscape.alpine+.34*winter))
+      climate.cloud=Math.max(climate.rain*.92,climate.snow*.37,climate.cloud*(.085+.49*landscape.alpine))
+      climate.wet=Math.max(climate.wet*(.42+.58*climate.rain),landscape.dusk*.49,climate.snow*.37)
+    }
     const {rain,snow,cloud,wet}=climate
-    scene.fog.color.copy(clear).lerp(rainFog,cloud).lerp(snowFog,snow)
-    scene.fog.density=.00283+cloud*.00195+snow*.00038
+    scene.fog.color.copy(landscape?.haze||clear).lerp(rainFog,cloud).lerp(snowFog,snow*.62)
+    scene.fog.density=.00254+cloud*.00169+snow*.00030
     const reduced=profile.motion.matches,compact=profile.compact
     const amount=Math.max(rain,snow)
     const speed=shot?28:run.speed/3.6
@@ -127,7 +138,7 @@ export function createWeather(scene,profile){
       uniforms.distance.value=run.distance%47
       uniforms.wind.value=speed
       uniforms.exposure.value=(.012-.0105*snow)*(reduced?.24:1)
-      uniforms.snow.value=Number(snow>0)
+      uniforms.snow.value=Number(snow>rain)
       uniforms.amount.value=amount*(reduced?.28:1)
     }
     return climate

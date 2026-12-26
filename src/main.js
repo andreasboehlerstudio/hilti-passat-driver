@@ -3,6 +3,7 @@ import { DriveAudio } from './audio.js'
 import { getBoard, buildReplay, submitScore, subscribe } from './leaderboard.js'
 import { attachTouch } from './device.js'
 import { routeAt, stagesForMenu } from './route.js'
+import { region } from './regions.js'
 import { createDrive } from './drive.js'
 
 const el=id=>document.getElementById(id)
@@ -74,8 +75,10 @@ function queueShowcase(){
     const demo=createRun(100+index)
     demo.cars=demo.cars.filter(car=>car.z>55)
     const start=performance.now()
-    const offset=stage.index!==0&&index%6===0?stage.start+stage.length-550:
-      [innerWidth<innerHeight?235:142,1860,3520,1110,75080,110290][index%6]
+    // Keep every menu shot on the selected stage, including the approach.
+    const arrival=stage.length-550
+    const position=[innerWidth<innerHeight?235:142,arrival,.34*arrival,.72*arrival]
+    const offset=stage.start+position[index%position.length]
     let previous=start-50
     function track(now){
       if(screen!=='menu'||document.hidden)return stopShowcase()
@@ -141,13 +144,26 @@ const choices=stagesForMenu.map(leg=>{
   button.className='stage'
   const number=document.createElement('small')
   number.textContent=String(leg.index+1).padStart(2,'0')
+  const shot=document.createElement('span')
+  shot.className='stageShot'
+  const img=new Image(320,180)
+  img.alt=''
+  img.loading='lazy'
+  img.decoding='async'
+  img.src='./previews/'+number.textContent+'.webp'
+  shot.append(img,number)
+  const copy=document.createElement('span')
+  copy.className='stageCopy'
   const name=document.createElement('strong')
   name.textContent=leg.city
+  const scene=document.createElement('span')
+  scene.textContent=region(leg.city).title
   const from=document.createElement('span')
   from.textContent='ab '+leg.from
   const length=document.createElement('small')
   length.textContent=leg.km+' km'
-  button.append(number,name,from,length)
+  copy.append(name,scene,from)
+  button.append(shot,copy,length)
   button.onclick=()=>{
     stage=leg
     sceneNumber=0

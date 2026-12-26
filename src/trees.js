@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { instances } from './road.js'
 import { urbanAt } from './route.js'
+import { sceneryAt, isWaterSide } from './regions.js'
 
 const densityAt=(s,side)=>.52+.36*Math.sin(s*.013+side)+.17*Math.sin(s*.033)
 
@@ -77,15 +78,19 @@ function canopy(scene,grove,side,snow){
   mesh.frustumCulled=false
   scene.add(mesh)
   let last
+  const white=new T.Color(0xffffff)
   return frame=>{
     mat.userData.cloud.value=scene.userData.weather?.cloud??0
+    const style=scene.userData.region
+    if(style)mat.color.copy(style.leaves).lerp(white,.15).multiplyScalar((side<0?.85:1)*(.46+.54*style.brightness))
     const start=Math.floor(frame.distance/4)*4-48
     for(let i=0;i<count;i++){
       const s=start+i*4,z=s-frame.distance
       const extent=T.MathUtils.smoothstep(densityAt(s,side),.21,.65)
       const x=frame.x(z)+side*(37-extent*5+5*Math.cos(s*.053))+(side<0?-6:0)
       const y=frame.y(z)-1
-      const height=(6+extent*15+2.2*Math.sin(s*.071))*(1-.82*urbanAt(s))
+      const area=sceneryAt(s)
+      const height=isWaterSide(area,side)?0:(6+extent*15+2.2*Math.sin(s*.071))*(1-.82*urbanAt(s))*area.density
       position.setXYZ(i,x+side*2,y+height,-z)
       position.setXYZ(i+count,x,y,-z)
       if(start!==last){
@@ -219,6 +224,8 @@ export function forest(scene,atlas,grove,profile){
   return frame=>{
     mat.userData.cloud.value=scene.userData.weather?.cloud??0
     snow.value=scene.userData.weather?.snow??0
+    const style=scene.userData.region
+    if(style)mat.color.copy(style.leaves).multiplyScalar(.52+.48*style.brightness)
     for(const layer of back)layer(frame)
     counts.fill(0)
     const limit=profile.compact?216:profile.mode==='ultra'?352:288
@@ -233,8 +240,9 @@ export function forest(scene,atlas,grove,profile){
         trees.station=cell
         for(const tree of trees){
           const s=cell*8+tree.z,density=densityAt(s,tree.side)
-          tree.active=density*(1-urbanAt(s)*(tree.type===3?.67:.88))>=tree.threshold
-          tree.y=ground(tree.x,tree.side,s,density)
+          const area=sceneryAt(s)
+          tree.active=!isWaterSide(area,tree.side)&&density*area.density*(1-urbanAt(s)*(tree.type===3?.67:.88))>=tree.threshold
+          tree.y=ground(tree.x,tree.side,s,density*Math.min(1,area.density*1.45))
           tree.h=tree.height*(.77+density*.41)
         }
       }

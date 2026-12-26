@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { sceneryAt, isWaterSide, overpassAhead } from './regions.js'
 
 // Road coordinates use metres from the centre of lane one and metres ahead.
 // Work relative to the tangent at the player to keep floating point error small.
@@ -38,18 +39,25 @@ function grainMap() {
 function roadSurface(gravel) {
   return new T.ShaderMaterial({
     uniforms: {
+      coast:{value:new T.Color()},sunAngle:{value:0},hot:{value:0},dusk:{value:0},lightLevel:{value:1},shade:{value:1},pasture:{value:0},haze:{value:new T.Color()},
       wet:{value:0},cloud:{value:0},snow:{value:0},rear:{value:Array.from({length:4},()=>new T.Vector2())},
       aggregate:{value:gravel}, bridge:{value:0}, gantry:{value:0}, grain: {value:grainMap()}, travel: {value:0}, playerX: {value:0}, flash: {value:0},
     },
     vertexShader: `
       varying vec2 road;
-      void main() {
+      varying float water;
+      attribute float shore;
+      void main(){
+        water=shore;
         road = uv;
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.);
       }`,
     fragmentShader: `
       uniform sampler2D grain, aggregate;
       uniform float bridge, gantry, wet, cloud, snow;
+      uniform float sunAngle,hot,dusk,lightLevel,shade,pasture;
+      varying float water;
+      uniform vec3 coast,haze;
       uniform vec2 rear[4];
       uniform float travel, playerX, flash;
       varying vec2 road;
@@ -65,21 +73,21 @@ function roadSurface(gravel) {
         vec2 p = vec2(x,s);
         float grit = noiseAt(p * vec2(.159,.066)) + .44*noiseAt(p*.031);
         float fine = noiseAt(p*vec2(.023,.002)) + noiseAt(p*.004)*.54;
-        float shade = sin(s*.055-x*.077)+.32*sin(s*.421-x*.68)+.17*noiseAt(p*.001);
+        float shadowField = sin(s*.055-x*.077)+.32*sin(s*.421-x*.68)+.17*noiseAt(p*.001);
         // Uneven penumbra under high crowns. The larger patches fade out
         // where the left bank dips and the open fields start.
         float source = s+2.55*(x+24.);
         float cover = .52+.36*sin(source*.013-1.)+.17*sin(source*.033);
         float grove = smoothstep(.19,.62,cover);
         float speckle = noiseAt(vec2(source*.0021, x*.0011));
-        float canopy = shade+(speckle+.32*noiseAt(vec2(source*.0054,x*.003)))*.79*grove;
-        float light = mix(1.,smoothstep(-1.1,-.38,canopy),.24+.76*grove);
+        float canopy = shadowField+(speckle+.32*noiseAt(vec2(source*.0054,x*.003)))*.79*grove;
+        float light = mix(1.,smoothstep(-1.1,-.38,canopy),(.24+.76*grove)*shade);
         float laneX = x < -3.25 ? -x - 6.50 : x;
         float stripe = mod(laneX + 1.875,3.75)-1.875;
         float distanceFromEdge = min(laneX+1.875,9.375-laneX);
         float asphalt = min(laneX+2.64,11.94-laneX);
         float tire = exp(-12.*pow(abs(abs(stripe)-.81),2.));
-        float shimmer = pow(max(0.,dot(normalize(vec3(x-playerX,2.5,z)),normalize(vec3(-.66,.25,1.)))),15.);
+        float shimmer = pow(max(0.,dot(normalize(vec3(x-playerX,2.5,z)),normalize(vec3(sunAngle*1.35,.27,1.)))),15.);
         float dust = noiseAt(p*vec2(.006,.00032));
         float rock = texture2D(aggregate,p*vec2(.26,.061)).g-.295;
         float wear = texture2D(aggregate,p*vec2(.09,.004)).g-.295;
@@ -88,7 +96,7 @@ function roadSurface(gravel) {
         base -= .029 * line(seam,.024) + .025*line(seam+.077,.038);
         base += .028*cos(stripe*1.67) - .032*tire;
         base += (.054+.028*fine)*smoothstep(8.,210.,z);
-        base += vec3(.32,.204,.095) * shimmer * (.8+grit*.44)*(1.-cloud);
+        base += vec3(.205,.143,.078) * shimmer * (.8+grit*.44)*(1.-cloud)*(1.-dusk);
         base -= .07 * (1.-smoothstep(-.4,.4,distanceFromEdge));
         base -= .023*line(stripe+.09+.016*fine,.014);
         float atDash = abs(mod(s+3.,18.)-9.);
@@ -97,6 +105,8 @@ function roadSurface(gravel) {
         base = mix(base,vec3(.99,.967,.902)+.105*grit,paint*(.908+.09*fine+.316*rock));
         if(asphalt < 0.) {
           base = mix(vec3(.29,.284,.205),vec3(.438,.445,.194),smoothstep(.0,.8,-asphalt));
+          base=mix(base,vec3(.73,.54,.31),hot);
+          base=mix(base,vec3(.68,.63,.24),pasture*smoothstep(-.05,.48,sin(x*.07+s*.012)));
           base += grit*.15 + fine*.1 + dust*.11 + .16*noiseAt(p*.00057);
           base *= .66+.31*smoothstep(-.8,1.0,cos(x*1.23+s*.079)+.8*dust);
         }
@@ -139,7 +149,18 @@ function roadSurface(gravel) {
         base *= 1.-light*(1.-cloud*.7)*(.28*rail+.23*post*(1.-rail));
         float beam = exp(-pow(abs((x-playerX)/(.65+.16*max(z,0.))),2.));
         base += vec3(.42,.52,.62)*flash*beam*smoothstep(2.,6.,z)*(1.-smoothstep(8.,60.,z));
-        vec3 mist=mix(vec3(.84,.777,.69),mix(vec3(.53,.60,.68),vec3(.82,.87,.92),snow),cloud);
+        base*=mix(vec3(1.),vec3(.63,.72,.93),dusk)*(.77+.23*lightLevel);
+        base+=vec3(.10,.096,.076)*beam*dusk*smoothstep(1.,8.,z)*(1.-smoothstep(20.,90.,z));
+        if(water>.001){
+          float swell=noiseAt(p*vec2(.00023,.0016))+.65*noiseAt(p*vec2(.00047,.012));
+          float sparkle=texture2D(aggregate,p*vec2(.021,.18)).r;
+          vec3 sea=mix(coast,haze,.35*smoothstep(8.,158.,z));
+          sea+=swell*.095+.049*fine+vec3(.52,.56,.58)*smoothstep(.42,.85,sparkle+.38*swell);
+          float angle=abs(x/max(z+7.,1.)-sunAngle+.29*swell);
+          sea+=vec3(.93,.73,.47)*(1.-cloud)*exp(-9.*angle)*(.34+.68*sparkle+.21*fine);
+          base=mix(base,sea,smoothstep(.03,.93,water));
+        }
+        vec3 mist=mix(haze,mix(vec3(.53,.60,.68),vec3(.82,.87,.92),snow),cloud);
         base = mix(base,mist,smoothstep(55.-cloud*18.,554.-cloud*263.,z));
         gl_FragColor = sRGBTransferEOTF(vec4(base,1.));
       }`,
@@ -154,6 +175,8 @@ function strip(scene, section, material) {
   const count = (steps+1)*section.length
   const position = new T.BufferAttribute(new Float32Array(count*3),3).setUsage(T.DynamicDrawUsage)
   const uvs = [], colors = [], indices = []
+  const shore=material.isShaderMaterial?new T.BufferAttribute(new Float32Array(count),1).setUsage(T.DynamicDrawUsage):null
+  if(shore)geometry.setAttribute('shore',shore)
   for (let i=0; i<=steps; i++) {
     for (let j=0; j<section.length; j++) {
       const [x,,color] = section[j]
@@ -170,11 +193,20 @@ function strip(scene, section, material) {
   const mesh = new T.Mesh(geometry,material)
   mesh.frustumCulled = false
   scene.add(mesh)
-  return (centres, levels) => {
+  return (centres, levels, coasts) => {
     let v=0
     for (let i=0;i<=steps;i++) {
-      for (const [x,y] of section) position.setXYZ(v++,centres[i]+x,levels[i]+y,-zs[i])
+      for (const [x,y] of section){
+        let height=y
+        if(shore){
+          const water=x>=16?coasts[i].waterRight:x<=-22?coasts[i].waterLeft:0
+          shore.setX(v,water)
+          height=T.MathUtils.lerp(y,-.72,water)
+        }
+        position.setXYZ(v++,centres[i]+x,levels[i]+height,-zs[i])
+      }
     }
+    if(shore)shore.needsUpdate=true
     position.needsUpdate=true
   }
 }
@@ -190,7 +222,7 @@ export function instances(scene, geometry, material, count) {
 export function buildRoad(scene,gravel,wood) {
   const surface=roadSurface(gravel)
   const banks=[-1,1].map(side=>verge(scene,side,wood))
-  const road = strip(scene,[[-86,1.8],[-22,-.12],[-18,0],[12,0],[18,.28],[65,3.3]],surface)
+  const road = strip(scene,[[-400,3.1],[-86,1.8],[-22,-.12],[-19.1,0],[-18,0],[12,0],[12.68,0],[16,.12],[18,.28],[65,3.3],[400,4.2]],surface)
   const metal=new T.MeshBasicMaterial({vertexColors:true,side:T.DoubleSide})
   const rails=[-2.69,-3.81,12.41,-18.91]
   const barriers = rails.map(x=>{
@@ -207,10 +239,19 @@ export function buildRoad(scene,gravel,wood) {
   const black=instances(scene,new T.BoxGeometry(.137,.24,.1),new T.MeshBasicMaterial({color:0x15181b}),20)
   const reflect=instances(scene,new T.BoxGeometry(.053,.133,.107),new T.MeshBasicMaterial({color:0xfff6d5}),20)
   const obj=new T.Object3D()
-  const centres=[],levels=[]
+  const centres=[],levels=[],coasts=[]
   return (frame,run)=>{
     const {wet,cloud,snow}=scene.userData.weather
     const u=surface.uniforms
+    const area=scene.userData.region
+    u.coast.value.copy(area.sea)
+    u.sunAngle.value=frame.sunX
+    u.hot.value=area.dry
+    u.lightLevel.value=area.brightness
+    u.haze.value.copy(scene.fog.color).convertLinearToSRGB()
+    u.shade.value=area.density
+    u.pasture.value=area.paddock
+    u.dusk.value=area.dusk
     u.wet.value=wet
     u.cloud.value=cloud
     u.snow.value=snow
@@ -227,16 +268,18 @@ export function buildRoad(scene,gravel,wood) {
       while(count<4)rear[count++].set(-100,-100)
     }
     surface.uniforms.travel.value=frame.distance%18000
-    surface.uniforms.bridge.value=(1420-frame.distance%1035)%1035-27
+    surface.uniforms.bridge.value=overpassAhead(frame.distance)
     surface.uniforms.gantry.value=97+Math.floor((frame.distance+530)/615)*615-frame.distance
-    for(const bank of banks)bank(frame)
+
     surface.uniforms.flash.value=run.flash
     surface.uniforms.playerX.value=run.x
     for (let i=0;i<=steps;i++) {
+      coasts[i]=sceneryAt(frame.distance+zs[i])
       centres[i]=frame.x(zs[i])
       levels[i]=frame.y(zs[i])
     }
-    road(centres,levels)
+    for(const bank of banks)bank(frame,coasts)
+    road(centres,levels,coasts)
     for (const barrier of barriers) barrier(centres,levels)
     let id=0
     for (let n=0;n<127;n++) {
@@ -297,16 +340,20 @@ function verge(scene,side,wood) {
   const edge=side>0?12.85:19.38
   const offsets=[0,3,7,10]
   const heights=[0,.23,.69,1]
-  return frame=>{
+  return (frame,coasts)=>{
+    const style=scene.userData.region
+    mesh.material.color.setRGB(.75+style.dry*.7,.72-style.dry*.29,.62-style.dry*.45).multiplyScalar(style.brightness)
     coat.value=scene.userData.weather.snow
     for (let i=0;i<zs.length;i++){
       const z=zs[i], s=frame.distance+z
       const forest=.52+.36*Math.sin(s*.013+side)+.17*Math.sin(s*.033)
-      const hill=.48+Math.max(0,forest)*(3.45+1.65*Math.sin(s*.102)+.36*Math.cos(s*.46))
+      const area=coasts[i]
+      const submerged=isWaterSide(area,side)
+      const hill=.48+Math.max(0,forest)*(3.45+1.65*Math.sin(s*.102)+.36*Math.cos(s*.46))*Math.min(1,area.density*1.45)
       const x=frame.x(z), level=frame.y(z)
       for(let j=0;j<4;j++){
         const span=edge+offsets[j]+(j===0?0:1.55*Math.cos(s*.053))
-        positions.setXYZ(i*4+j,x+side*span,level-.12+heights[j]*hill,-z)
+        positions.setXYZ(i*4+j,x+side*span,level+(submerged?-1.27:-.12+heights[j]*hill),-z)
         uv.setXY(i*4+j,(frame.distance%56+z)/28,heights[j]*.94)
       }
     }

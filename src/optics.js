@@ -123,7 +123,7 @@ export function makeLens(renderer,profile){
     uniforms.taps.value=profile.compact ? 4 : mobile ? (ultra?8:5) : (ultra?12:9)
     const fov=Math.tan(view.fov*Math.PI/360)
     const angle=-view.rotation.x-alignment.elevation
-    const y=Math.tan(angle+Math.atan(.156))
+    const y=Math.tan(angle+Math.atan(alignment.sunY??.156))
     const x=Math.tan(alignment.sunX-alignment.heading+view.rotation.y)*(Math.cos(angle)+y*Math.sin(angle))
     uniforms.sun.value.set(.5+.5*x/(fov*view.aspect),.5+.5*y/fov)
     uniforms.aspect.value=view.aspect

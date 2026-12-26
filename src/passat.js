@@ -38,7 +38,14 @@ function crown(u) {
 
 function tail(x, y, offset = 0) {
   const [, width, z] = sectionAt(y)
-  return [x, y, z - crown(x / width) + offset]
+  // Pressed-in license plate pocket, broad shoulders and a shallow crease
+  // under the lamps. All the decals share this surface.
+  const recess = smoothstep(y, .48, .522) * (1 - smoothstep(y, .604, .65))
+  const slope = .37 + (y - .56) * .22
+  const shoulder = smoothstep(abs(x), .44, .75) * (1 - smoothstep(abs(x), .75, .91))
+  const sculpt = .012 * shoulder * smoothstep(y, .45, .74) * (1 - smoothstep(y, .85, .97))
+  return [x, y, z - crown(x / width) + sculpt + offset -
+    .036 * recess * (1 - smoothstep(abs(x), slope - .1, slope + .16))]
 }
 
 // Generate indexed, smooth surfaces with shared UVs for both solid panels
@@ -88,24 +95,41 @@ function plateArtwork() {
   return texture(1024, 224, ctx => {
     ctx.fillStyle = '#16161b'
     ctx.fillRect(0, 0, 1024, 224)
-    ctx.fillStyle = '#f6f7f9'
+    const white = ctx.createLinearGradient(0, 0, 0, 210)
+    for (const [t, c] of [[0, '#979ba2'], [.19, '#ecece9'], [.7, '#fff'], [1, '#e6e5e4']]) white.addColorStop(t, c)
+    ctx.fillStyle = white
     ctx.beginPath()
     ctx.roundRect(11, 10, 1002, 200, 15)
     ctx.fill()
-    ctx.fillStyle = '#033f9b'
+    ctx.fillStyle = '#003b98'
     ctx.fillRect(13, 12, 88, 195)
-    ctx.fillStyle = '#ffd960'
+    ctx.fillStyle = '#ffdb50'
     for (let i = 0; i < 12; i++) {
-      ctx.fillRect(54 + cos(i * PI / 6) * 29, 66 + sin(i * PI / 6) * 29, 6, 6)
+      ctx.beginPath()
+      for (let point = 0; point < 10; point++) {
+        const a = PI * (.2 * point - .5), r = point % 2 ? 2 : 5
+        ctx.lineTo(56 + cos(i * PI / 6) * 29 + r * cos(a), 64 + sin(i * PI / 6) * 29 + r * sin(a))
+      }
+      ctx.fill()
     }
     ctx.fillStyle = '#fff'
     ctx.font = 'bold 68px Arial'
     ctx.fillText('D', 32, 184)
-    ctx.fillStyle = '#111219'
-    ctx.font = 'bold 208px Arial'
-    ctx.fillText('LL', 111, 185, 202)
-    ctx.fillText('HI', 420, 185, 156)
-    ctx.fillText('300', 617, 185, 365)
+    // Condensed plate glyphs use vectors to stay identical across devices.
+    const glyphs = {
+      L: 'M0 0H25V128H86V151H0Z',
+      H: 'M0 0H25V63H69V0H94V151H69V87H25V151H0Z',
+      I: 'M0 0H25V151H0Z',
+      3: 'M0 0H93V22L57 62H72L95 84V128L72 151H23L0 128V108H24V119L34 128H61L71 118V93L61 83H34V64L67 23H0Z',
+      0: 'M22 0H73L95 22V129L73 151H22L0 129V22ZM32 23L24 31V119L32 128H62L71 119V32L62 23Z',
+    }
+    ctx.fillStyle = '#101216'
+    for (const [letter, x] of [['L', 122], ['L', 229], ['H', 421], ['I', 552], ['3', 631], ['0', 752], ['0', 873]]) {
+      ctx.save()
+      ctx.translate(x, 34)
+      ctx.fill(new Path2D(glyphs[letter]), 'evenodd')
+      ctx.restore()
+    }
     for (const y of [64, 154]) {
       ctx.beginPath()
       ctx.arc(361, y, 34, 0, 2 * PI)
@@ -115,8 +139,11 @@ function plateArtwork() {
       ctx.fill()
       ctx.stroke()
       ctx.beginPath()
-      ctx.arc(361, y, 15, 0, 2 * PI)
+      ctx.arc(361, y, 16, 0, 2 * PI)
       ctx.stroke()
+      ctx.fillStyle = y === 64 ? '#171a1c' : '#3a638b'
+      for (let i = 0; i < 12; i++) ctx.fillRect(359 + 26 * cos(i * PI / 6), y - 2 + 26 * sin(i * PI / 6), 4, 4)
+      ctx.fillRect(354, y - 9, 14, 18)
     }
   })
 }
@@ -160,15 +187,18 @@ function glassArtwork() {
     tint.addColorStop(1, '#0f1521')
     ctx.fillStyle = tint
     ctx.fillRect(0, 0, width, height)
-    ctx.fillStyle = '#0a111b'
+    // Head restraints and the cargo cover sit behind the heater grid.
+    ctx.fillStyle = '#060b11'
     for (const x of [126, 330, 536]) {
       ctx.beginPath()
       ctx.roundRect(x, x === 330 ? 168 : 146, 106, 180, 20)
       ctx.fill()
     }
-    ctx.fillStyle = '#493525'
-    ctx.globalAlpha = .19
-    for (let y = 42; y < 232; y += 14) ctx.fillRect(0, y, width, 1)
+    ctx.fillRect(0, 208, width, 48)
+    ctx.fillStyle = '#ad7a55'
+    ctx.globalAlpha = .45
+    for (let y = 50; y < 228; y += 15) ctx.fillRect(0, y, width, 1.4)
+    for (const x of [24, width - 25]) ctx.fillRect(x, 50, 2, 166)
     ctx.globalAlpha = 1
     ctx.fillStyle = '#06080d'
     ctx.beginPath()
@@ -187,6 +217,17 @@ function glassArtwork() {
 
 function bodywork(add, mat, compact) {
   const { paint, trim, chrome, black } = mat
+  // Compose both parts of the fleet livery with the original wordmark.
+  const doorInfo = new THREE.MeshBasicMaterial({
+    map: texture(512, 132, ctx => {
+      ctx.fillStyle = '#fff'
+      ctx.font = 'bold 64px Arial'
+      ctx.textAlign = 'center'
+      ctx.fillText('0800 - 888 55 22', 256, 57, 498)
+      ctx.fillText('www.hilti.de', 256, 124, 445)
+    }),
+    color: 0xe7e7e7, alphaTest: .35, toneMapped: false,
+  })
   // Keep the sharp creases on the tailgate. Less detail is visible on the
   // nose and flanks through the fixed chase camera.
   const flanks = [0, 3, 5, 7, 9, 12, 14, 17, 20, 22, 23, 24, 25].map(i => sections[i])
@@ -196,7 +237,7 @@ function bodywork(add, mat, compact) {
     add(paint, surface(columns, profile.length - 1, (u, v, i, j) => {
       const [y, w, z, nose] = profile[j]
       const ratio = sin((u - .5) * PI)
-      return rear ? [ratio * w, y, z - crown(ratio)] : [-ratio * w, y, nose + crown(ratio)]
+      return rear ? tail(ratio * w, y) : [-ratio * w, y, nose + crown(ratio)]
     }))
   }
   for (const side of [-1, 1]) {
@@ -216,19 +257,20 @@ function bodywork(add, mat, compact) {
       }))
     }
     add(chrome, wire([[side * .92, .309, -.975], [side * .92, .309, 1.125]], .012, false))
-    if (!compact) {
-      for (const z of [-.985, .069, 1.052]) {
-        add(black, wire([.313, .552, .759, .909, .939, .956, .985].map(y =>
-          [side * (sectionAt(y)[1] + .001), y, z + .04 * y]), .003))
-      }
-      for (const z of [-.08, .891]) {
-        add(paint, oval(side * .93, .859, z, .022, .017, .085))
-      }
+    for (const z of [-.985, .069, 1.052]) {
+      add(black, wire([.313, .552, .759, .909, .939, .956, .985].map(y =>
+        [side * (sectionAt(y)[1] + .001), y, z + .04 * y]), .0024))
     }
-    add(mat.logo, surface(2, 10, (u, v) => {
-      const y = lerp(.548, .685, v)
-      return [side * (sectionAt(y)[1] + .003), y, -.468 + side * (.5 - u) * .96]
+    for (const z of [-.08, .891]) {
+      if (!compact) add(trim, oval(side * .915, .853, z, .015, .032, .077))
+      add(paint, oval(side * .93, .859, z, .022, .017, .085))
+    }
+    const livery = (material, z, width, height) => add(material, surface(2, 8, (u, v) => {
+      const y = .64 + (v - .5) * height
+      return [side * (sectionAt(y)[1] + .004), y, z + side * (.5 - u) * width]
     }))
+    livery(mat.logo, -.428, .914, .131)
+    livery(doorInfo, .472, .52, .134)
   }
   add(trim, new THREE.BoxGeometry(1.63, .13, 4.25).translate(0, .264, 0))
   // Close the shoulders, including the bonnet's curved outer edges.
@@ -270,10 +312,15 @@ function cabin(add, mat, compact) {
   }))
   for (const side of [-1, 1]) {
     add(paint, surface(2, 6, (u, t) => sideWindow(side, side > 0 ? u : 1 - u, t)))
+    add(black, surface(1, 6, (u, v) => {
+      const p = sideWindow(side, lerp(.018, .987, side > 0 ? u : 1 - u), .016 + .934 * v)
+      p[0] += .003 * side
+      return p
+    }))
     for (const [start, end] of [[.031, .256], [.282, .611], [.652, .98]]) {
       add(glass, surface(1, 6, (u, v) => {
         const p = sideWindow(side, lerp(start, end, side > 0 ? u : 1 - u), .027 + .914 * v)
-        p[0] += .004 * side
+        p[0] += .006 * side
         return p
       }))
     }
@@ -282,7 +329,8 @@ function cabin(add, mat, compact) {
     }
     const pillar = Array.from({ length: 6 }, (_, i) => rearGlass(side === 1 ? .961 : .039, i / 5))
     add(black, wire(pillar, .009))
-    add(chrome, wire(pillar.map(([x, y, z]) => [x + side * .02, y, z - .007]), .007))
+    add(black, wire(pillar.map(([x, y, z]) => [x + side * .013, y, z - .012]), .015))
+    add(chrome, wire([sideWindow(side, 0, .027), sideWindow(side, .005, .55), sideWindow(side, 0, .94)], .009))
     add(black, wire([[side * .82, 1, -.76], [side * .99, 1.061, -.721]], .029, false))
     add(paint, oval(side * 1.015, 1.056, -.723, .129, .067, .082))
     add(black, oval(side * 1.019, 1.044, -.684, .124, .063, .048))
@@ -329,7 +377,8 @@ function cabin(add, mat, compact) {
     const t = (i - 6) / 6
     return [t * .671, 1.475 - .054 * t ** 4, 2.087 - .227 * t ** 8]
   }), .017))
-  add(stop, wire([[-.245, 1.454, 2.092], [.245, 1.454, 2.092]], .01, false))
+  add(black, wire([[-.294, 1.453, 2.09], [.294, 1.453, 2.09]], .017, false))
+  add(stop, wire([[-.268, 1.453, 2.101], [.268, 1.453, 2.101]], .011, false))
   add(black, oval(.01, 1.058, 2.263, .035, .031, .026))
   add(black, wire([[.012, 1.057, 2.275], [.194, 1.076, 2.26], [.34, 1.079, 2.25]], .014))
   add(black, wire([[.05, 1.062, 2.266], [.355, 1.068, 2.25], [.51, 1.057, 2.24]], .01))
@@ -348,10 +397,15 @@ function hatch(add, mat, compact) {
   })
   const panel = (width, bottom, top, offset) =>
     surface(10, 4, (u, v) => tail((u - .5) * width, lerp(bottom, top, v), offset))
-  add(mat.logo, panel(.79, .677, .789, .005))
-  add(black, new THREE.BoxGeometry(.588, .127, .034).translate(0, .567, 2.388))
-  add(decal(plateArtwork(), .69), new THREE.PlaneGeometry(.577, .122).translate(0, .568, 2.407))
-  add(black, new THREE.BoxGeometry(.185, .015, .02).translate(0, .637, 2.392))
+  add(mat.logo, panel(.723, .663, .766, .005))
+  add(black, new THREE.BoxGeometry(.544, .125, .024).translate(0, .565, 2.364))
+  add(decal(plateArtwork(), .82), new THREE.PlaneGeometry(.526, .114).translate(0, .568, 2.377))
+  add(black, new THREE.BoxGeometry(.224, .014, .02).translate(0, .645, 2.396))
+  add(black, oval(0, .64, 2.393, .016, .006, .008))
+  for (const x of [-.156, .156]) {
+    add(trim, new THREE.BoxGeometry(.068, .013, .018).translate(x, .639, 2.388))
+    add(chrome, new THREE.BoxGeometry(.051, .007, .01).translate(x, .637, 2.394))
+  }
   const model = texture(768, 80, ctx => {
     ctx.font = 'bold 82px Arial'
     ctx.textAlign = 'center'
@@ -362,26 +416,27 @@ function hatch(add, mat, compact) {
       ctx.fillText('PASSAT'[i], i * 128 + 64, 69)
     }
   })
-  add(decal(model), panel(.451, .381, .423, .004))
+  add(decal(model), panel(.462, .772, .81, .005))
   const lamp = (x, y, offset) => tail(x, y + .021 * (x / .91) ** 6, offset)
-  const segments = compact ? 44 : 68
+  const segments = compact ? 50 : 72
   add(black, surface(segments, 3, (u, v) => {
     const x = (u - .5) * 1.837
-    const low = .828 - .048 * smoothstep(abs(x), .423, .606)
+    const low = .829 - .06 * smoothstep(abs(x), .39, .557)
     return lamp(x, lerp(low, .931, v), .009)
   }))
   add(lens, surface(segments, 3, (u, v) => {
     const x = (u - .5) * 1.82
-    const low = .842 - .05 * smoothstep(abs(x), .423, .606)
+    const low = .841 - .061 * smoothstep(abs(x), .39, .557)
     return lamp(x, lerp(low, .918, v), .017 + .005 * sin(v * PI))
   }))
-  for (const [material, y, h, depth] of [[rear, .881, .02, .026], [led, .883, .007, .029]]) {
+  for (const [material, y, h, depth] of [[rear, .888, .023, .026], [led, .89, .008, .029]]) {
     add(material, surface(segments, 1, (u, v) => lamp((u - .5) * 1.793, y + (v - .5) * h, depth)))
   }
-  add(mat.halo, surface(segments, 1, (u, v) => lamp((u - .5) * 1.79, .881 + (v - .5) * .128, .036)))
-  add(black, oval(0, .89, 2.412, .071, .071, .021))
-  add(chrome, new THREE.TorusGeometry(.057, .004, 4, 24).translate(0, .892, 2.438))
-  add(decal(badgeArtwork()), new THREE.CircleGeometry(.056, 28).translate(0, .892, 2.44))
+  add(mat.halo, surface(segments, 1, (u, v) => lamp((u - .5) * 1.79, .889 + (v - .5) * .128, .036)))
+  add(black, surface(segments, 1, (u, v) => lamp((u - .5) * 1.79, .865 + .008 * v, .025)))
+  add(black, oval(0, .896, 2.396, .068, .068, .016))
+  add(chrome, new THREE.TorusGeometry(.057, .004, 4, 24).translate(0, .896, 2.418))
+  add(decal(badgeArtwork()), new THREE.CircleGeometry(.056, 28).translate(0, .896, 2.421))
   const seam = [[.002, .483], [.528, .483], [.623, .483], [.686, .49], [.722, .521],
     [.735, .59], [.739, .656], [.742, .76], [.746, .855], [.746, .943], [.74, .989]]
   for (const side of [-1, 1]) {
@@ -389,17 +444,42 @@ function hatch(add, mat, compact) {
       const [px, y, z] = tail(x * side, .427, .002)
       add(black, new THREE.TorusGeometry(.012, .0025, 3, 10).translate(px, y, z))
     }
-    for (const start of [.518, .638, .758]) {
-      const shape = [[0, .846], [.028, .821], [.088, .821], [.104, .846], [.044, .846]]
-      for (const [material, depth, width] of [[rear, .028, .014], [led, .035, .006]]) {
-        add(material, surface(4, 1, (u, v, i) => {
-          const [dx, y] = shape[i]
-          return lamp((start + dx) * side, y + (v - .5) * width, depth)
+    // IQ.LIGHT. Separate stepped optics and brake elements under the
+    // continuous light pipe, with a second layer of lit facets inside.
+    for (const start of [.492, .626, .76]) {
+      const strip = (material, depth, width, cap, low) => {
+        const path = [[0, cap], [.032, low], [.093, low], [.118, cap]]
+        add(material, surface(3, 1, (u, v, i) => {
+          const [dx, y] = path[i]
+          return lamp((start + dx + (.5 - v) * (i < 2 ? width : -width)) * side, y + (v - .5) * width, depth)
         }))
       }
+      strip(black, .024, .023, .855, .803)
+      strip(rear, .03, .014, .855, .807)
+      strip(led, .034, .0055, .854, .808)
+      add(mat.stop, surface(3, 1, (u, v) =>
+        lamp((start + lerp(.041 - .014 * v, .085 + .017 * v, u)) * side, .821 + .03 * v, .028)))
+      add(rear, surface(2, 1, (u, v) =>
+        lamp((start + .033 + u * .063) * side, .849 + .008 * v, .033)))
+      add(mat.halo, surface(4, 1, (u, v) =>
+        lamp((start - .004 + u * .126) * side, .822 + (v - .5) * .136, .043)))
     }
-    add(black, wire(seam.map(([x, y]) => tail(side * x, y, .005)), .0047))
-    add(lens, wire([.584, .666, .768, .829].map(x => tail(side * x, .397, .007)), .014))
+    // Taper the cluster into the side panel instead of cutting it off at
+    // the corner. UVs follow the wrap from the hatch to the rear wheel.
+    const wrap = (u, v, height, thickness, outset) => {
+      const y = height + u * .014 + thickness * (v - .5) * (1 - .84 * u)
+      const [x, , z] = tail(.896, y, .02)
+      const width = sectionAt(y)[1]
+      return [side * (lerp(x, width, Math.min(1, u * 3)) + outset), y, lerp(z, 1.805, u)]
+    }
+    add(black, surface(9, 3, (u, v) => wrap(u, v, .868, .152, .003)))
+    add(lens, surface(9, 3, (u, v) => wrap(u, v, .868, .128, .006)))
+    add(rear, surface(9, 1, (u, v) => wrap(u, v, .906, .021, .009)))
+    add(led, surface(9, 1, (u, v) => wrap(u, v, .907, .007, .011)))
+    add(black, wire(seam.map(([x, y]) => tail(side * x, y, .004)), .0032))
+    add(black, wire([.544, .67, .762, .853].map(x => tail(side * x, .399, .005)), .018))
+    add(lens, wire([.549, .67, .762, .85].map(x => tail(side * x, .399, .012)), .014))
+    add(mat.reflector, wire([.553, .67, .762, .847].map(x => tail(side * x, .401, .022)), .008))
     add(front, wire([[side * .379, .797, -2.37], [side * .642, .804, -2.352], [side * .882, .806, -2.281]], .02))
   }
   // Lower valance and continuous brightwork around the two dark apertures.
@@ -407,6 +487,10 @@ function hatch(add, mat, compact) {
     const x = (u - .5) * 1.745
     return tail(x, lerp(.218, .354 - .078 * smoothstep(abs(x), .782, .872), v), .012)
   }))
+  add(chrome, wire([-.77, -.6, -.35, 0, .35, .6, .77].map(x => tail(x, .353, .013)), .005))
+  for (const x of [-.39, -.205, 0, .205, .39]) {
+    add(black, new THREE.BoxGeometry(.018, .046, .105).translate(x, .236, 2.295))
+  }
   for (const side of [-1, 1]) {
     const surround = [[0, .302], [.44, .302], [.724, .302], [.781, .296], [.804, .275], [.807, .25],
       [.788, .242], [.654, .241], [.584, .242], [.53, .261], [.48, .292]]
@@ -444,19 +528,43 @@ function rollingGear(group, compact) {
       if (row === 4) return .003
       return row >= 2 && row <= 6 && i % 2 ? .022 : .014
     })
-    part(new THREE.CylinderGeometry(.236, .236, .2, steps)
-      .rotateZ(PI / 2).translate(side * .8, 0, 0), .008)
-    part(new THREE.TorusGeometry(.225, .011, 4, steps)
+    // The recessed barrel and machined faces are part of the same mesh.
+    // Two offset spokes grow out of each of the five lug positions.
+    const disc = (x, radius, depth, shade, stepsPerTurn = steps) =>
+      part(new THREE.CylinderGeometry(radius, radius, depth, stepsPerTurn)
+        .rotateZ(PI / 2).translate(side * x, 0, 0), shade)
+    disc(.784, .236, .189, .009)
+    disc(.881, .17, .006, .067)
+    part(new THREE.TorusGeometry(.225, .009, 4, steps)
       .rotateY(PI / 2).translate(side * .908, 0, 0), .49)
-    for (let i = 0; i < 5; i++) {
-      part(new THREE.BoxGeometry(.022, .442, .028).translate(side * .906, 0, 0).rotateX(i * PI / 5), .33)
+    if (!compact) {
+      part(new THREE.TorusGeometry(.276, .0032, 3, steps)
+        .rotateY(PI / 2).translate(side * .916, 0, 0), .022)
     }
-    part(new THREE.CylinderGeometry(.058, .058, .035, 10)
-      .rotateZ(PI / 2).translate(side * .918, 0, 0), .51)
+    for (let i = 0; i < 5; i++) {
+      const angle = i * 2 * PI / 5
+      for (const branch of [-1, 1]) {
+        part(surface(3, 3, (u, t, j) => {
+          const r = .049 + .18 * t
+          const a = angle + branch * (.127 + .092 * t) + .088 * sin(t * PI)
+          const b = (u - .5) * (.034 + t * .009)
+          const x = .903 + .012 * sin(t * PI) + (j === 1 || j === 2 ? .007 : -.008)
+          return [side * x, r * cos(a) + b * sin(a), r * sin(a) - b * cos(a)]
+        }), n => n % 4 === 1 ? .57 : n % 4 === 2 ? .45 : .075)
+      }
+      if (!compact) {
+        part(new THREE.CircleGeometry(.007, 6).rotateY(side * PI / 2)
+          .translate(side * .921, .045 * cos(angle), .045 * sin(angle)), .022)
+      }
+    }
+    disc(.908, .061, .023, .34, 16)
+    disc(.921, .034, .005, .012, 16)
+    part(new THREE.TorusGeometry(.028, .003, 3, 16)
+      .rotateY(PI / 2).translate(side * .924, 0, 0), .53)
   }
   const geometry = mergeGeometries(wheelParts)
   const material = new THREE.MeshStandardMaterial({
-    vertexColors: true, metalness: .34, roughness: .57, envMapIntensity: .35, side: THREE.DoubleSide,
+    vertexColors: true, metalness: .44, roughness: .42, envMapIntensity: .47, side: THREE.DoubleSide,
   })
   return wheels.map(z => {
     const axle = new THREE.Mesh(geometry, material)
@@ -486,7 +594,7 @@ function reflectRoadside(material, trees, valley, travel, glazing) {
       float sill = smoothstep(.921, .975, carPoint.y) * (1. - smoothstep(1.03, 1.09, carPoint.y));
       float shoulder = smoothstep(.47, .83, abs(carPoint.x)) * smoothstep(1.88, 2.2, carPoint.z);
       bool rearWindow = glazing && carPoint.z > 1.75;
-      if (rearWindow || roof > 0.0 || sill > 0.0 || shoulder > 0.) {
+      if (glazing || roof > 0.0 || sill > 0.0 || shoulder > 0.) {
         vec3 ray = reflect(-normalize(vViewPosition), normal);
         float side = abs(carPoint.x);
         float lateral = side + abs(ray.x) * .22;
@@ -505,13 +613,17 @@ function reflectRoadside(material, trees, valley, travel, glazing) {
         float sunward = smoothstep(.06, .69, -carPoint.x);
         vec3 reflection = mix(sky, foliage * .35 + vec3(.015,.021,.029), leaves) * (.2 + .8 * sunlight);
         if (glazing) {
-          float shade = 1. - smoothstep(.58, .92, longitudinal);
+          float shade = 1. - smoothstep(.58, .95, longitudinal);
           vec3 tint = mix(vec3(.053, .069, .086), vec3(.37, .255, .16), sunward);
           if (rearWindow) {
-            outgoingLight = outgoingLight * .64 + shade * reflection * tint;
+            outgoingLight = outgoingLight * .72 + shade * reflection * tint;
+            // Keep copper heater lines readable inside the moving reflection.
+            outgoingLight += max(diffuseColor.rgb - vec3(.018), vec3(.0)) * .34;
           } else {
             float band = smoothstep(.12, .94, longitudinal + ray.x * .38);
-            outgoingLight = outgoingLight * .16 + reflection * vec3(.13,.16,.22) * band;
+            float flank = smoothstep(.62, .7, abs(carPoint.x));
+            outgoingLight = outgoingLight * mix(.16, .43, flank) +
+              reflection * vec3(.13,.16,.22) * mix(band, .61, flank);
           }
         } else {
           float facing = smoothstep(.28, .9, ray.y + .24 * longitudinal);
@@ -537,8 +649,8 @@ export function createPassat(logoTexture, trees, valley, compact = Math.min(glob
     new THREE.MeshStandardMaterial({ color, roughness, metalness, envMapIntensity, side: THREE.DoubleSide })
   const unlit = color => new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, toneMapped: false })
   const mat = {
-    paint: compact ? standard(0xa30917, .24, .39, .62) : new THREE.MeshPhysicalMaterial({
-      color: 0xaa0715, metalness: .43, roughness: .25, clearcoat: .66,
+    paint: compact ? standard(0xa40f20, .235, .35, .63) : new THREE.MeshPhysicalMaterial({
+      color: 0xab0c1c, metalness: .39, roughness: .23, clearcoat: .71,
       clearcoatRoughness: .125, envMapIntensity: .58, side: THREE.DoubleSide,
     }),
     black: standard(0x080a0e, .46, .22, .45),
@@ -550,7 +662,7 @@ export function createPassat(logoTexture, trees, valley, compact = Math.min(glob
       map: glassArtwork(), roughness: .12, metalness: .24, envMapIntensity: .22,
     }),
     logo: new THREE.MeshBasicMaterial({ map: logoTexture, alphaTest: .35, color: 0xe7e7e7, toneMapped: false }),
-    rear: unlit(0xff1025), led: unlit(0xffada6), stop: unlit(0x630912), front: unlit(0xddefff),
+    reflector: unlit(0x9b1321), rear: unlit(0xff1025), led: unlit(0xffada6), stop: unlit(0x630912), front: unlit(0xddefff),
     halo: new THREE.MeshBasicMaterial({
       color: 0xff0818, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
       toneMapped: false, map: texture(8, 128, ctx => {
@@ -610,7 +722,7 @@ export function updatePassat(group, braking, distanceMeters, flashStrength) {
   mat.stop.color.setHex(braking ? 0xff1e12 : 0x640813)
   mat.led.color.setHex(braking ? 0xffefe1 : 0xff8375)
   mat.rear.color.setHex(braking ? 0xff1025 : 0xd71023)
-  mat.halo.opacity = braking ? .68 : .17
-  mat.lens.emissive.setHex(braking ? 0xac0009 : 0x100002)
+  mat.halo.opacity = braking ? .72 : .23
+  mat.lens.emissive.setHex(braking ? 0x820009 : 0x150104)
   mat.front.color.setScalar(.68 + flashStrength * 2)
 }

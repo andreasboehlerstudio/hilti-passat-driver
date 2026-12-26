@@ -1,11 +1,16 @@
 import * as T from 'three'
 import { instances } from './road.js'
 import { routeAt, boardAt } from './route.js'
+import { highlands } from './highlands.js'
+import { sceneryAt, overpassAhead } from './regions.js'
 import { forest } from './trees.js'
 
 function terrainSky(scene, image) {
   const mat = new T.ShaderMaterial({
-    uniforms:{cloud:{value:0},snow:{value:0},sunX:{value:-.29},panorama:{value:image}, heading:{value:0}, pitch:{value:0}, fov:{value:new T.Vector2()}},
+    uniforms:{
+      horizon:{value:new T.Color()},zenith:{value:new T.Color()},dusk:{value:0},skyBase:{value:0},
+      landHeight:{value:0},sunY:{value:.15},lightTone:{value:new T.Color()},
+      cloud:{value:0},snow:{value:0},sunX:{value:-.29},panorama:{value:image}, heading:{value:0}, pitch:{value:0}, fov:{value:new T.Vector2()}},
     vertexShader:`
       varying vec2 st;
       void main(){
@@ -15,19 +20,27 @@ function terrainSky(scene, image) {
     fragmentShader:`
       varying vec2 st;
       uniform sampler2D panorama;
-      uniform float heading, pitch, sunX, cloud, snow;
+      uniform float heading, pitch, sunX, cloud, snow, sunY, skyBase, landHeight, dusk;
+      uniform vec3 zenith, horizon, lightTone;
       uniform vec2 fov;
       void main(){
         vec2 ray = st * fov;
         float forward = cos(pitch) + ray.y*sin(pitch);
         vec2 dir = vec2(atan(ray.x,forward)+heading,(ray.y*cos(pitch)-sin(pitch))/forward);
         vec2 uv = vec2(.5+dir.x*.488,.082+dir.y*1.56);
-        vec3 col = texture2D(panorama,uv).rgb;
-        vec3 landscape=col;
-        float d = length(vec2(sunX,.156)-dir);
+        vec3 photo=texture2D(panorama,vec2(uv.x,.082+dir.y*1.56*clamp(.104/landHeight,.74,8.))).rgb;
+        float level=clamp(dir.y,0.,.9);
+        vec3 cloudSample=texture2D(panorama,vec2(uv.x,.355+.71*level)).rgb;
+        float veil=clamp((cloudSample.r-cloudSample.b)*1.12+.32,0.,1.);
+        vec3 air=mix(horizon,zenith,smoothstep(-.05,.51,pow(level,.69)));
+        air+=vec3(.11,.10,.08)*(cloudSample.g-.35);
+        air=mix(air,vec3(.94,.88,.79)*lightTone,veil*smoothstep(.04,.31,level)*(.54-.36*dusk));
+        vec3 ground=mix(photo,photo*vec3(.39,.48,.74),dusk)+.10*horizon;
+        vec3 landscape=mix(ground,air,smoothstep(.027,.155,dir.y*.104/landHeight));
+        vec3 col=mix(landscape,texture2D(panorama,uv).rgb,skyBase);
+        float d=length(vec2(sunX,sunY)-dir);
         float mist=exp(-8.*d);
-        col=mix(col,col*vec3(1.11,1.01,.92)+vec3(.29,.12,.034),mist);
-        col+=vec3(1.,.41,.095)*exp(-26.*d);
+        col+=lightTone*(.22*mist+.83*exp(-26.*d));
         col+=vec3(1.,.97,.83)*(1.-smoothstep(.011,.0135,d));
         if(cloud>.001){
           float luma=dot(landscape,vec3(.25,.65,.1));
@@ -51,6 +64,14 @@ function terrainSky(scene, image) {
   return (frame,camera)=>{
     const tan = Math.tan(camera.fov*Math.PI/360)
     mat.uniforms.fov.value.set(tan*camera.aspect,tan)
+    const area=scene.userData.region
+    mat.uniforms.horizon.value.copy(area.horizon)
+    mat.uniforms.zenith.value.copy(area.zenith)
+    mat.uniforms.lightTone.value.copy(area.light)
+    mat.uniforms.dusk.value=area.dusk
+    mat.uniforms.skyBase.value=T.MathUtils.smoothstep(area.density,.59,.9)
+    mat.uniforms.landHeight.value=area.ridge*(1-.83*area.alpine)
+    mat.uniforms.sunY.value=frame.sunY
     mat.uniforms.sunX.value=frame.sunX
     mat.uniforms.snow.value=scene.userData.weather.snow
     mat.uniforms.cloud.value=scene.userData.weather.cloud
@@ -145,6 +166,7 @@ function directionSign() {
 function cityApproach(scene) {
   const district=new T.Group()
   scene.add(district)
+  const nightLights={value:0}
   const material=new T.MeshLambertMaterial({color:0xf7f6f5})
   // Generate facade details in building-local metres. Large walls share
   // a material with the landmarks and stay in the same instanced draws.
@@ -157,7 +179,8 @@ function cityApproach(scene) {
       if(ext.y>9.&&min(ext.x,ext.z)>5.&&abs(normal.y)<.2)
         elevation.w=ext.y;
     `)
-    shader.fragmentShader='varying vec4 elevation;\n'+shader.fragmentShader.replace('#include <color_fragment>',`
+    shader.uniforms.streetDusk=nightLights
+    shader.fragmentShader='uniform float streetDusk; varying vec4 elevation;\n'+shader.fragmentShader.replace('#include <color_fragment>',`
       #include <color_fragment>
       if(elevation.w>0.){
         float variant=fract(elevation.z*.13764);
@@ -168,7 +191,7 @@ function cityApproach(scene) {
         vec2 mask=1.-smoothstep(width-aa,width+aa,rel);
         float light=fract(sin(dot(floor(p),vec2(31.3,17.2))+elevation.z)*391.34);
         vec3 windowColor=mix(vec3(.016,.043,.062),vec3(.113,.17,.22),light);
-        if(light>.957)windowColor=vec3(.83,.46,.21);
+        if(light>.957-.23*streetDusk)windowColor=vec3(1.72,.87,.27)*(1.+streetDusk);
         vec3 wall=diffuseColor.rgb*(.54+.1*variant);
         wall*=.64+.36*smoothstep(0.,elevation.w,elevation.y);
         diffuseColor.rgb=mix(wall,windowColor,mask.x*mask.y);
@@ -375,6 +398,7 @@ function cityApproach(scene) {
     // parallax layer advances more slowly than the roadside scenery.
     const leg=routeAt(Math.max(0,frame.distance-260))
     const left=leg.remaining-260
+    nightLights.value=scene.userData.region.dusk
     district.visible=left<840
     if(!district.visible)return
     if(previous!==leg.index){
@@ -443,7 +467,8 @@ function gantries(scene) {
   }
   scene.add(bridge)
   function locate(obj,frame,z){
-    obj.visible=z<500
+    obj.visible=z<500&&z> -60
+    if(!obj.visible)return
     obj.position.set(frame.x(z),frame.y(z),-z)
     obj.rotation.y=-frame.yaw(z)
   }
@@ -456,17 +481,19 @@ function gantries(scene) {
       lastIndex=index
     }
     locate(group,frame,97+index*615-distance)
-    locate(bridge,frame,(1420-distance%1035)%1035-27)
+    locate(bridge,frame,overpassAhead(distance))
   }
 }
 
 export function landscape(scene, valley, trees, grove, profile) {
   const background=terrainSky(scene,valley)
+  const mountainRange=highlands(scene,profile)
   const woods=forest(scene,trees,grove,profile)
   const structures=gantries(scene)
   const roadsideObjects=roadside(scene)
   return (frame,camera)=>{
     background(frame,camera)
+    mountainRange(frame)
     woods(frame)
     structures(frame)
     roadsideObjects(frame)
@@ -578,7 +605,8 @@ function roadside(scene) {
   const cap=instances(scene,new T.BoxGeometry(.26,.16,4.08),postMat,58)
   const tmp=new T.Object3D()
   function wall(frame,start) {
-    const active=start<340&&start> -250
+    const place=sceneryAt(frame.distance+start+118)
+    const active=start<340&&start> -250&&(place.type==='forest'||place.type==='city')
     for(const obj of [panels,posts,cap])obj.visible=active
     if(!active)return
     for(let i=0;i<=58;i++) {

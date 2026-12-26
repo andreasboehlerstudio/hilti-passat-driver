@@ -1,4 +1,6 @@
 import * as T from 'three'
+import { sampleRegion, overpassAhead } from './regions.js'
+import { createRouteProps } from './route-props.js'
 import { createWeather } from './weather.js'
 import { graphicsProfile } from './device.js'
 import { chaseCamera, steeringAngle } from './chase.js'
@@ -163,6 +165,7 @@ export async function createDrive(canvas,mode='auto') {
   scene.add(light,light.target)
   const addShadow=shadowMaker()
   const weather=createWeather(scene,profile)
+  const region=scene.userData.region=sampleRegion(0)
   let climate='auto'
   let player
   const models=new Map()
@@ -180,6 +183,7 @@ export async function createDrive(canvas,mode='auto') {
   switchCar()
   const road=buildRoad(scene,gravel,wood)
   const scenery=landscape(scene,valley,trees,grove,profile)
+  const props=createRouteProps(scene,profile)
   const cars=vehicles(scene,addShadow)
   let stageStart=0
   let quality=1, steady=0
@@ -213,10 +217,13 @@ export async function createDrive(canvas,mode='auto') {
       }
     }
     const frame=alignment(run.distance+(shot?0:stageStart))
-    frame.sunX=T.MathUtils.clamp(-.33*camera.aspect+.087,-.262,-.065)
+    sampleRegion(frame.distance,region)
+    frame.sunX=region.bearing*T.MathUtils.clamp(camera.aspect*1.25,.42,1)
+    frame.sunY=region.height
     const sunBearing=frame.sunX-frame.heading
-    sun.position.set(17*Math.sin(sunBearing),4.3,-17*Math.cos(sunBearing))
-    const sky=weather(run,camera,climate,shot,canvas.height)
+    sun.position.set(17*Math.sin(sunBearing),1.35+17*region.height,-17*Math.cos(sunBearing))
+    sun.color.copy(region.light)
+    const sky=weather(run,camera,climate,shot,canvas.height,frame.distance)
     const overcast=sky.cloud
     road(frame,run)
     cars(frame,run)
@@ -226,17 +233,21 @@ export async function createDrive(canvas,mode='auto') {
     light.position.set(run.x,.72,-2)
     light.target.position.set(run.x,.52,-50)
     light.intensity=run.flash*1200
-    const bridge=Math.abs(517.5-((frame.distance+164)%1035))
+    const bridge=Math.abs(overpassAhead(frame.distance)-3.7)
     const daylight=T.MathUtils.smoothstep(bridge,4.2,8.5)
     const roadside=frame.distance+2.55*(24+run.x)
     const density=.52+.36*Math.sin(roadside*.013-1)+.17*Math.sin(roadside*.033)
     const shade=Math.sin(frame.distance*.055-run.x*.077)+.32*Math.sin(frame.distance*.421-run.x*.68)
-    const direct=daylight*(1-.64*T.MathUtils.smoothstep(density,.21,.65)*(1-T.MathUtils.smoothstep(shade,-1.1,-.38)))
-    sun.intensity=(.22+3.83*direct)*(1-.992*overcast)
+    const direct=daylight*(1-.64*region.density*T.MathUtils.smoothstep(density,.21,.65)*(1-T.MathUtils.smoothstep(shade,-1.1,-.38)))
+    const lightLevel=region.brightness
+    sun.intensity=(.22+3.83*direct)*(1-.992*overcast)*lightLevel
     hemi.intensity=.79+daylight*.64+.25*overcast+.43*sky.snow
-    hemi.color.setRGB(.91-.24*overcast,.90-.11*overcast,1)
+    hemi.color.setRGB(.91-.24*overcast,.90-.11*overcast,1).lerp(region.zenith,.29+.3*region.dusk)
+    hemi.intensity*=.68+.37*lightLevel
     bounce.intensity=(.43+.39*direct)*(1-.64*overcast)
     scene.environmentIntensity=(.51+.29*daylight)*(1-.45*overcast+.18*sky.snow)
+    scene.environmentIntensity*=.58+.42*lightLevel
+    bounce.intensity*=lightLevel
     chaseCamera(camera,run,frame,profile)
     if(shot){
       const p=shot.progress
@@ -253,6 +264,7 @@ export async function createDrive(canvas,mode='auto') {
       camera.rotation.set(-Math.atan2(height-.78,Math.hypot(x,z))+(portrait?.055:.115)*tan,yaw,0)
     }
     scenery(frame,camera)
+    props(frame,run)
     lens(scene,camera,frame,shot ? 0 : run.speed,player,1-overcast)
     return sky
   }
