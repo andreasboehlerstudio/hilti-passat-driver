@@ -4,7 +4,7 @@ Das Formular im Spiel speichert freiwillige Anmeldungen in einer eigenen Cloudfl
 
 ## Einmalig mit Brevo verbinden
 
-1. Im vorhandenen Brevo-Konto [support@andreasboehler.com als Absender bestätigen](https://help.brevo.com/hc/de/articles/208836149-Erstellen-einer-neuen-Absenderin-bzw-eines-neuen-Absenders-Von-Name-und-Von-E-Mail). Vor dem Versand die Absenderdomain und die zustellbare Antwortadresse prüfen.
+1. Im vorhandenen Brevo-Konto [die gewünschte Absenderadresse bestätigen](https://help.brevo.com/hc/de/articles/208836149-Erstellen-einer-neuen-Absenderin-bzw-eines-neuen-Absenders-Von-Name-und-Von-E-Mail). Vor dem Versand die Absenderdomain und die zustellbare Antwortadresse prüfen.
 2. In Brevo [einen eigenen API-Schlüssel](https://help.brevo.com/hc/de/articles/40159485019794-Einen-API-Schl%C3%BCssel-erstellen-oder-l%C3%B6schen) für den Versand erstellen. Nur Versandberechtigungen gewähren. Den Schlüssel privat halten.
 3. Im Spielordner **Brevo verbinden.cmd** starten und den Schlüssel nur bei der geschützten Eingabe einfügen. Wrangler hinterlegt ihn als Secret des Workers hpd-newsletter. Sobald das Secret hinterlegt ist, beginnt die Bearbeitung vorgemerkter Bestätigungen.
 
@@ -12,6 +12,7 @@ Das Formular im Spiel speichert freiwillige Anmeldungen in einer eigenen Cloudfl
 
 **Newsletter starten.cmd** öffnet die lokale Verwaltung im Browser. Sie benötigt die Wrangler-Anmeldung mit Zugriff auf diese Datenbank. Das Konsolenfenster bis zum Ende geöffnet lassen. Den privaten lokalen Link nicht weitergeben.
 
+- **Absender ändern** speichert Name und bestätigte Brevo-Adresse für alle künftigen Nachrichten, auch für geplante Ausgaben. Antworten und Benachrichtigungen gehen weiter an support@andreasboehler.com.
 - **Adressen anzeigen** zeigt die letzten 300 Einträge mit Status. Nur bestätigte Adressen werden angeschrieben.
 - Betreff, Text und Termin in Ortszeit eingeben. Die Vorschau enthält den Spiel- und Abmeldelink. Nach Änderungen die Vorschau neu laden.
 - **Versand planen** öffnet die abschließende Bestätigung. **Stoppen** beendet noch ausstehende Zustellungen. Nach der Planung darf der Rechner ausgeschaltet werden.

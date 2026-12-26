@@ -33,6 +33,16 @@ li button{padding:5px 10px;margin-left:14px}
 <h1>Newsletter</h1>
 <p id="status">Liste wird geladen …</p>
 <ol id="people" hidden></ol>
+<details>
+  <summary style="cursor:pointer;font-weight:650" id="from">Absender ändern</summary>
+  <form id="sender">
+    <label>Absendername<input required maxlength="80" id="senderName"></label>
+    <label>Bei Brevo bestätigte Adresse<input required maxlength="254" type="email" id="senderEmail"></label>
+    <p>Die Änderung gilt auch für bereits geplante Ausgaben. Antworten und Anmeldemeldungen gehen weiterhin an support@andreasboehler.com.</p>
+    <button id="saveSender">Absender speichern</button>
+    <p id="senderStatus" role="status"></p>
+  </form>
+</details>
 <main>
 <form id="issue">
   <h2>Neue Ausgabe</h2>
@@ -61,6 +71,9 @@ const message=()=>({subject:$('subject').value,body:$('body').value})
 async function refresh(){
  const info=await api('/status')
  ready=info.ready
+ $('from').textContent='Absender ändern · '+info.sender.name+' <'+info.sender.email+'>'
+ $('senderName').value=info.sender.name
+ $('senderEmail').value=info.sender.email
  $('status').textContent=(info.test?'LOKALER TEST · ':'')+info.active+' bestätigt · '+(info.total-info.active)+' vorgemerkt · '+(ready?'Versanddienst verbunden':'Versand pausiert. Absender bei Brevo bestätigen und „Brevo verbinden.cmd“ starten.')
  $('history').replaceChildren()
  for(const entry of info.campaigns){
@@ -75,6 +88,16 @@ async function refresh(){
   $('history').append(row)
  }
  if(!info.campaigns.length)$('history').textContent='Noch keine Ausgabe geplant.'
+}
+$('sender').onsubmit=async e=>{
+ e.preventDefault()
+ $('saveSender').disabled=true
+ try{
+  await api('/sender',{name:$('senderName').value,email:$('senderEmail').value})
+  await refresh()
+  $('senderStatus').textContent='Absender gespeichert. Bitte prüfe die Bestätigung in Brevo vor dem Versand.'
+ }catch{$('senderStatus').textContent='Bitte Eingabe und Cloudflare-Anmeldung prüfen.'}
+ $('saveSender').disabled=false
 }
 $('list').onclick=async()=>{
  if(!$('people').hidden){

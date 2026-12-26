@@ -189,13 +189,13 @@ export async function createDrive(canvas,mode='auto') {
   resize()
 
   let measured=0, frames=0
-  function draw(run,brake,dt=1/60){
+  function draw(run,brake,dt=1/60,shot=null){
     if(run.tick===0) {
       previous=follow=run.x
       roll=0
       measured=frames=0
     }
-    if (profile.mode!=='ultra'&&dt>0&&dt<.2) {
+    if (!shot&&profile.mode!=='ultra'&&dt>0&&dt<.2) {
       measured+=dt
       frames++
       if(measured>=1.15 && frames>=14){
@@ -211,7 +211,9 @@ export async function createDrive(canvas,mode='auto') {
       }
     }
     const frame=alignment(run.distance)
-    frame.sunX=T.MathUtils.clamp(-.36*camera.aspect+.087,-.29,-.07)
+    frame.sunX=T.MathUtils.clamp(-.33*camera.aspect+.087,-.262,-.065)
+    const sunBearing=frame.sunX-frame.heading
+    sun.position.set(17*Math.sin(sunBearing),4.3,-17*Math.cos(sunBearing))
     road(frame,run)
     cars(frame,run)
     const lean = Math.min(1,Math.max(-1,(run.x-previous)/Math.max(.001,dt)/12))
@@ -226,9 +228,16 @@ export async function createDrive(canvas,mode='auto') {
     light.position.set(run.x,.72,-2)
     light.target.position.set(run.x,.52,-50)
     light.intensity=run.flash*1200
-    const underBridge=Math.abs(517.5-((run.distance+159.5)%1035))<7
-    sun.intensity=underBridge ? .32 : 3.45+Math.sin(run.distance*.055)*.62
-    hemi.intensity=underBridge ? .69 : 1.31
+    const bridge=Math.abs(517.5-((run.distance+164)%1035))
+    const daylight=T.MathUtils.smoothstep(bridge,4.2,8.5)
+    const roadside=run.distance+2.55*(24+run.x)
+    const density=.52+.36*Math.sin(roadside*.013-1)+.17*Math.sin(roadside*.033)
+    const shade=Math.sin(run.distance*.055-run.x*.077)+.32*Math.sin(run.distance*.421-run.x*.68)
+    const direct=daylight*(1-.64*T.MathUtils.smoothstep(density,.21,.65)*(1-T.MathUtils.smoothstep(shade,-1.1,-.38)))
+    sun.intensity=.22+3.83*direct
+    hemi.intensity=.79+daylight*.64
+    bounce.intensity=.43+.39*direct
+    scene.environmentIntensity=.51+.29*daylight
     const boost=T.MathUtils.clamp((run.speed-204)/261,0,1)
     const narrow=Math.max(0,1.37-camera.aspect)
     const motion=profile.motion.matches ? 0 : 1
@@ -237,8 +246,22 @@ export async function createDrive(canvas,mode='auto') {
     camera.position.set(follow*.64+run.x*.36,2.29+.18*boost+narrow*.87,7.01+1.48*narrow)
     camera.rotation.order='YXZ'
     camera.rotation.set(-(.141+narrow*.064), (follow-run.x)*.052-frame.yaw(38)*.36, -roll*.017*motion)
+    if(shot){
+      const p=shot.progress
+      const portrait=camera.aspect<1
+      const side=shot.index%2===0
+      const x=portrait ? 1.32-.97*p : side ? 3.95-2.67*p : -1.87+1.91*p
+      const z=portrait ? 9.5+1.36*p : side ? 5.85+.9*p : 7.65-1.6*p
+      const height=portrait ? 1.53+.47*p : side ? 1.08+.85*p : 2.88-1.75*p
+      camera.fov=portrait ? 51+Math.max(0,.54-camera.aspect)*77 : 38+Math.max(0,1.72-camera.aspect)*14
+      const tan=Math.tan(camera.fov*Math.PI/360)
+      camera.updateProjectionMatrix()
+      camera.position.set(x,height,z)
+      const yaw=Math.atan2(x,z)+Math.atan((portrait ? .015 : .361)*tan*camera.aspect)
+      camera.rotation.set(-Math.atan2(height-.78,Math.hypot(x,z))+(portrait?.055:.115)*tan,yaw,0)
+    }
     scenery(frame,camera)
-    lens(scene,camera,frame,run.speed)
+    lens(scene,camera,frame,shot ? 0 : run.speed)
   }
   draw.setQuality=next=>{
     if(profile.mode===next)return

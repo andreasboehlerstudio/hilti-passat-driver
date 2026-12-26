@@ -314,3 +314,16 @@ body:not([data-screen="menu"]) #graphics{display:none}
   #quality b{font-size:20px}
   #quality span{font-size:13px}
 }
+
+[data-screen="menu"] #world{visibility:visible}
+[data-screen="menu"] #cover{transition:opacity 1.18s ease-in-out}
+[data-screen="menu"].cinema #cover{opacity:0}
+#menu::before{content:'';position:absolute;inset:0;pointer-events:none;opacity:0;transition:opacity 1s;
+  background:linear-gradient(90deg,#03070cf2,#03070cad 26%,#05070a00 54%),linear-gradient(0deg,#06070bd1,transparent 30%)}
+.cinema #menu::before{opacity:1}
+@media (orientation:portrait){
+  #menu::before{background:linear-gradient(0deg,#050508ed,#06070a4a 30%,transparent 48%,#07070877 70%,#060609a8)}
+}
+@media (prefers-reduced-motion:reduce){
+  [data-screen="menu"] #cover,#menu::before{transition:none}
+}

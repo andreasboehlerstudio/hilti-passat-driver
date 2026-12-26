@@ -86,7 +86,7 @@ async function send(env,email,content){
   if(!slot.meta.changes)return false
   const response=await fetch(transactional,{
     method:'POST',headers:{'api-key':env.BREVO_API_KEY,'Content-Type':'application/json'},
-    body:JSON.stringify({sender:{name:title,email:support},replyTo:{email:support},to:[{email}],...content}),
+    body:JSON.stringify({sender:env.sender,replyTo:{email:support},to:[{email}],...content}),
     signal:AbortSignal.timeout(10000)
   })
   if(!response.ok)console.error(JSON.stringify({operation:'delivery',status:response.status}))
@@ -149,10 +149,12 @@ async function scheduled(controller,env){
   if(!env.BREVO_API_KEY)return
   const quota=await db.prepare("SELECT used FROM quota WHERE day=date('now')").first()
   if(quota?.used>=270)return
+  const sender=await db.prepare("SELECT name,email FROM sender WHERE id=1").first()
+  const delivery={DB:db,BREVO_API_KEY:env.BREVO_API_KEY,sender:sender||{name:title,email:support}}
   for(let i=0;i<5;i++){
-    const onboard=await onboarding(env)
+    const onboard=await onboarding(delivery)
     if(onboard===false)break
-    if(onboard===null&&!await deliverCampaign(env))break
+    if(onboard===null&&!await deliverCampaign(delivery))break
   }
 }
 

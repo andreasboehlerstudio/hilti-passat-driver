@@ -28,8 +28,10 @@ function saveLocal(key,value){
 }
 
 function show(name){
+  stopShowcase()
   screen=name
   document.body.dataset.screen=name
+  if(name==='menu')queueShowcase()
   controls.clear()
   resetTouch()
   pulse=0
@@ -47,6 +49,51 @@ function show(name){
   document.querySelector('.panel').scrollTop=0
 }
 
+// Silent attract mode. The score, input replay and game clock stay untouched.
+let showcaseTimer=0,showcaseFrame=0,sceneNumber=0
+const still=matchMedia('(prefers-reduced-motion: reduce)')
+function stopShowcase(){
+  clearTimeout(showcaseTimer)
+  cancelAnimationFrame(showcaseFrame)
+  document.body.classList.remove('cinema')
+}
+function queueShowcase(){
+  if(still.matches||quality==='eco'||navigator.connection?.saveData||document.hidden)return
+  showcaseTimer=setTimeout(()=>{
+    if(screen!=='menu'||!draw||document.hidden)return
+    const index=sceneNumber++
+    const demo=createRun(100+index)
+    demo.cars=demo.cars.filter(car=>car.z>55)
+    const start=performance.now()
+    const offset=index%2===0 ? (innerWidth<innerHeight ? 744 : 506) : 1980
+    let previous=start-50
+    function track(now){
+      if(screen!=='menu'||document.hidden)return stopShowcase()
+      const elapsed=(now-start)*.001
+      if(elapsed>=10.8){
+        stopShowcase()
+        queueShowcase()
+        return
+      }
+      if(now-previous>=32){
+        const dt=Math.min(.1,(now-previous)/1000)
+        previous=now
+        demo.tick=Math.floor(elapsed*60)
+        demo.distance=offset+elapsed*28
+        for(const car of demo.cars)car.z-=dt*(car.lane===0?5:7)
+        const p=Math.min(1,elapsed/10.8)
+        draw(demo,false,dt,{index,progress:p*p*(3-2*p)})
+        document.body.classList.toggle('cinema',elapsed<9.5)
+      }
+      showcaseFrame=requestAnimationFrame(track)
+    }
+    showcaseFrame=requestAnimationFrame(track)
+  },4100)
+}
+still.addEventListener('change',()=>{
+  stopShowcase()
+  if(screen==='menu')queueShowcase()
+})
 function menu(){show('menu')}
 function skip(){if(screen==='intro')menu()}
 el('intro').onclick=skip
@@ -367,7 +414,10 @@ window.addEventListener('resize',()=>{
     if(draw && run && ['paused','crash','end'].includes(screen))draw(run,false,0)
   })
 })
-document.addEventListener('visibilitychange',()=>{if(document.hidden)pause()})
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden){stopShowcase();pause()}
+  else if(screen==='menu')queueShowcase()
+})
 const resetTouch = attachTouch(el('world'), press, controls, () => screen === 'play')
 document.addEventListener('click', event => {
   const button = event.target.closest('button:not([data-key])')

@@ -1,7 +1,7 @@
 @echo off
 cd /d "%~dp0"
 echo HILTI Passat Driver - Newsletter
-echo Vorher support@andreasboehler.com bei Brevo als Absender bestaetigen.
+echo Vorher die im Newsletter-Studio gewaehlte Adresse in Brevo bestaetigen.
 echo Nach der Verbindung startet der automatische Versand vorgemerkter Bestaetigungen.
 echo Den API-Schluessel nur in der folgenden verdeckten Eingabe einfuegen.
 choice /C JN /M "Versand jetzt mit Brevo verbinden"

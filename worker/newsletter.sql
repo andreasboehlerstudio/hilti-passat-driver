@@ -30,3 +30,10 @@ CREATE TABLE IF NOT EXISTS quota (
   day TEXT PRIMARY KEY,
   used INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS sender (
+  id INTEGER PRIMARY KEY CHECK(id=1),
+  name TEXT NOT NULL,
+  email TEXT NOT NULL
+);
+INSERT OR IGNORE INTO sender(id,name,email) VALUES(1,'Andreas Boehler Studio','support@andreasboehler.com');

@@ -22,9 +22,10 @@ function terrainSky(scene, image) {
         vec2 uv = vec2(.5+dir.x*.488,.082+dir.y*1.56);
         vec3 col = texture2D(panorama,uv).rgb;
         float d = length(vec2(sunX,.156)-dir);
-        col += vec3(.79,.293,.051)*exp(-7.*d);
-        col += vec3(.9,.6,.18)*exp(-38.*d);
-        col += vec3(1.,.95,.79)*(1.-smoothstep(.012,.017,d));
+        float mist=exp(-8.*d);
+        col=mix(col,col*vec3(1.11,1.01,.92)+vec3(.29,.12,.034),mist);
+        col+=vec3(1.,.41,.095)*exp(-26.*d);
+        col+=vec3(1.,.97,.83)*(1.-smoothstep(.011,.0135,d));
         gl_FragColor=vec4(col,1.);
         #include <colorspace_fragment>
       }`, depthTest:false, depthWrite:false,

@@ -229,3 +229,18 @@ test('mail stays queued without credentials and stops at the daily quota', async
   assert.equal(sent.length, 1)
   assert.ok(subscriber(reader).sent_at)
 })
+
+test('sender can change without altering reply-to or support notifications', async t=>{
+  const {db,sent,subscribe,tick,act}=fixture(t)
+  db.prepare('UPDATE sender SET name=?,email=?').run('Team A 5','hello@example.test')
+  await subscribe(reader)
+  await tick()
+  await act('/confirm',actionToken(sent[0],'/confirm'))
+  await tick()
+  assert.equal(sent.length,3)
+  for(const mail of sent){
+    assert.deepEqual(mail.sender,{name:'Team A 5',email:'hello@example.test'})
+    assert.equal(mail.replyTo.email,'support@andreasboehler.com')
+  }
+  assert.equal(sent[2].to[0].email,'support@andreasboehler.com')
+})

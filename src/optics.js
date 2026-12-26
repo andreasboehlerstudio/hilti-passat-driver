@@ -20,7 +20,21 @@ export function makeLens(renderer,profile){
     depthWrite:false,
     vertexShader:`
       varying vec2 st;
+      varying float visibility;
+      uniform sampler2D frame;
+      uniform vec2 sun;
+      uniform float aspect;
       void main(){
+        // Estimate the exposed part of the solar disc once per screen corner.
+        float exposed=0.;
+        for(int i=0;i<12;i++){
+          float a=float(i)*2.39996;
+          vec2 offset=vec2(cos(a)/aspect,sin(a))*.004*sqrt(float(i));
+          vec3 sampleCol=texture2D(frame,sun+offset).rgb;
+          exposed+=smoothstep(.59,.94,dot(sampleCol,vec3(.46,.45,.09)));
+        }
+        vec2 clip=abs(sun-.5);
+        visibility=exposed/12.*(1.-smoothstep(.48,.53,max(clip.x,clip.y)));
         st=uv;
         gl_Position=vec4(position.xy,0.,1.);
       }
@@ -29,6 +43,7 @@ export function makeLens(renderer,profile){
       varying vec2 st;
       uniform sampler2D frame;
       uniform vec2 sun;
+      varying float visibility;
       uniform float aspect,velocity;
       uniform int taps;
       void main(){
@@ -52,12 +67,16 @@ export function makeLens(renderer,profile){
         col=max(vec3(.0),col*1.07-vec3(.010,.008,.004));
         vec2 delta=(st-sun)*vec2(aspect,1.);
         float d=length(delta);
-        float glare=exp(-6.5*d)*.23 + exp(-28.*d)*.5;
-        float light=dot(texture2D(frame,clamp(sun,.01,.99)).rgb,vec3(.6,.35,.05));
+        float glare=.18*exp(-5.4*d)+.71*exp(-28.*d);
         float angle=atan(delta.y,delta.x);
-        float ray=pow(max(0.,cos(angle*8.)),16.)*exp(-19.*d);
-        col+=vec3(1.,.50,.17)*(glare+ray*.19)*(.12+.88*light);
-        col+=vec3(.56,.28,.085)*exp(-65.*d)*smoothstep(.45,.87,light);
+        float ray=pow(abs(cos(angle*5.+.4)),29.)*exp(-16.*d);
+        vec2 ghost=(st-.5+(sun-.5)*.57)*vec2(aspect,1.);
+        float iris=length(ghost);
+        float streak=exp(-abs(delta.y)*175.-abs(delta.x)*8.);
+        col+=vec3(1.,.48,.142)*(glare+ray*.36+streak*.073)*visibility;
+        col+=vec3(1.,.78,.44)*exp(-58.*d)*visibility;
+        col+=vec3(.018,.021,.014)*(1.-smoothstep(.033,.039,iris))*visibility;
+        col+=vec3(.073,.029,.012)*exp(-55.*length(ghost+.13*(sun-.5)))*visibility;
         col*=1.-.27*dot(st-.5,st-.5);
         gl_FragColor=vec4(col,1.);
         #include <colorspace_fragment>
@@ -79,7 +98,7 @@ export function makeLens(renderer,profile){
     const x=Math.tan(alignment.sunX-alignment.heading+view.rotation.y)*(Math.cos(angle)+y*Math.sin(angle))
     uniforms.sun.value.set(.5+.5*x/(fov*view.aspect),.5+.5*y/fov)
     uniforms.aspect.value=view.aspect
-    uniforms.velocity.value=profile.motion.matches ? 0 : .007+.027*speed/465
+    uniforms.velocity.value=profile.motion.matches ? 0 : speed===0 ? .001 : .007+.027*speed/465
     renderer.setRenderTarget(target)
     renderer.render(scene,view)
     renderer.setRenderTarget(null)
