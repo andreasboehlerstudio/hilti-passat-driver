@@ -1,5 +1,5 @@
 import { Color, MathUtils } from 'three'
-import { stagesForMenu, routeLength } from './route.js'
+import { stagesForMenu, routeLength, LANDMARK_LEAD } from './route.js'
 
 // City, landscape, time of day, roadside title, forest cover,
 // direction to the sun, ridge height, leaf tone and water tint.
@@ -94,7 +94,13 @@ export const isWaterSide=(area,side)=>side<0?area.waterLeft:area.waterRight
 // Coast roads have their own cable bridges.
 export function overpassAhead(distance){
   const z=(1420-distance%1035)%1035-27
-  return sceneryAt(distance+z).waterRight?-1000:z
+  // Evaluate the bridge's own station, never that of the moving camera.
+  // Allow for the deck width on curves and the tail of the preceding city.
+  const station=Math.round(distance+z)
+  const leg=sectionAt(station)
+  const fromStart=station%routeLength-leg.start
+  const clear=leg.length-fromStart>LANDMARK_LEAD+645+20 && fromStart>80+20-LANDMARK_LEAD
+  return !clear||leg.style.waterRight?-1000:z
 }
 
 const numbers=['height','brightness','dusk','waterLeft','waterRight','bearing','ridge','dry','alpine','wintry','density','paddock']

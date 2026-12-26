@@ -49,6 +49,8 @@ const stages = [
   ['Breisgau',113,'spire','DE:A5',[[39,'Baden-Baden'],[70,'Offenburg'],[98,'Lahr']]],
 ]
 
+// Physical metres between the road-side landmark and the start of the next leg.
+export const LANDMARK_LEAD=85
 let total=0
 const legs=stages.map(([city,km,landmark,roads,via],index)=>{
   const length=Math.max(1300,Math.min(4500,km*25))
@@ -117,4 +119,12 @@ export function boardAt(distance) {
     row.push([next.city,km])
   }
   return row.sort((a,b)=>b[1]-a[1])
+}
+
+// Treat the sign and its shadow as one permanent object. A sign just ahead
+// of a monument can obscure most of the view in portrait orientation.
+export function gantryAhead(distance){
+  const at=97+Math.floor((distance+530)/615)*615
+  const m=at%total
+  return legAt(m).end-m<LANDMARK_LEAD+350?-1000:at-distance
 }

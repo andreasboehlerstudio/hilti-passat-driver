@@ -1,8 +1,9 @@
 import * as T from 'three'
 import { instances } from './road.js'
-import { routeAt, boardAt } from './route.js'
+import { routeAt, boardAt, LANDMARK_LEAD, gantryAhead } from './route.js'
 import { highlands } from './highlands.js'
 import { sceneryAt, overpassAhead } from './regions.js'
+import { approachModel } from './landmarks.js'
 import { forest } from './trees.js'
 import { roadView, stationPose } from './route-props.js'
 
@@ -164,15 +165,15 @@ function directionSign() {
 
 // A single reused set of instanced primitives. The roofs, glazing, landmarks
 // and skyline are assembled only when approaching a new city, never per frame.
-export function cityApproach(scene) {
+export function cityApproach(scene,profile={}) {
   const district=new T.Group()
   const pose=new T.Matrix4()
   district.matrixAutoUpdate=false
   scene.add(district)
+  const landmark=approachModel(scene,profile)
   const nightLights={value:0}
   const material=new T.MeshLambertMaterial({color:0xf7f6f5})
-  // Generate facade details in building-local metres. Large walls share
-  // a material with the landmarks and stay in the same instanced draws.
+  // Generate residential facade details in building-local metres.
   material.onBeforeCompile=shader=>{
     shader.vertexShader='varying vec4 elevation;\n'+shader.vertexShader.replace('#include <project_vertex>',`
       #include <project_vertex>
@@ -201,7 +202,7 @@ export function cityApproach(scene) {
       }
     `)
   }
-  const shapes=[new T.BoxGeometry(),new T.CylinderGeometry(.5,.5,1,10),new T.ConeGeometry(.5,1,8),new T.SphereGeometry(.5,12,8)]
+  const shapes=[new T.BoxGeometry(),new T.ConeGeometry(.5,1,8)]
   const batches=shapes.map((geo,i)=>{
     const mesh=new T.InstancedMesh(geo,material,i===0?550:75)
     mesh.count=0
@@ -210,7 +211,7 @@ export function cityApproach(scene) {
     return mesh
   })
   const tmp=new T.Object3D(), tint=new T.Color()
-  const stone=0xb3a38b, slate=0x424654, copper=0x43665f, glass=0x657a87, iron=0x433d3c, bone=0xd4cab8
+  const slate=0x424654, iron=0x433d3c
   function part(x,y,z,w,h,d,color,shape=0,tilt=0) {
     tmp.position.set(x,y+h/2,z)
     tmp.scale.set(w,h,d)
@@ -221,137 +222,6 @@ export function cityApproach(scene) {
     batch.setMatrixAt(i,tmp.matrix)
     batch.setColorAt(i,tint.setHex(color))
   }
-  function dome(x,y,size) {
-    part(x,y,0,size*.89,7,size*.89,stone,1)
-    part(x,y+5,0,size,size*.94,size,copper,3)
-    part(x,y+size*.94+4,0,2,4,2,bone,1)
-    part(x,y+size*.94+8,0,2.7,5,2.7,copper,2)
-  }
-  function tower(x,h,roof=13,color=slate,w=5) {
-    part(x,0,0,w,h,w,stone)
-    part(x,h-2,0,w+.65,1,w+.65,color)
-    for(const dx of [-1,1])part(x+dx,h-8,w*.51,.8,4,.2,iron)
-    part(x,h,0,w*1.35,roof,w*1.35,color,2)
-  }
-  function diagonal(x,y,x2,y2,z,w,color) {
-    const h=Math.hypot(x2-x,y2-y)
-    part((x+x2)/2,(y+y2-h)/2,z,w,h,w,color,0,Math.atan2(x-x2,y2-y))
-  }
-  function landmark(type) {
-    switch(type) {
-      case 'roche':
-        for(const [x,h] of [[-13,48],[9,61]]) {
-          for(let k=0;k<h;k+=2) {
-            const w=19-Math.floor(k/8)*1.8
-            part(x+w/2-9,k,0,w,1.3,12,glass)
-            part(x+w/2-9,k+1.3,0,w+.4,.7,12.4,bone)
-          }
-        }
-        break
-      case 'tv': case 'rhein':
-        part(0,0,0,4,57,4,stone,1)
-        part(0,45,0,12,type==='tv'?12:6,12,glass,type==='tv'?3:1)
-        for(let i=0;i<7;i++)part(0,55+i*3,0,1.1,3,1.1,i%2?bone:0x9b4432,1)
-        part(0,50,0,12.4,1.5,12.4,slate,1)
-        break
-      case 'eiffel':
-        for(const side of [-1,1]){
-          const path=[[17,0],[9,18],[5,30],[2,50],[1,66]]
-          for(let j=1;j<path.length;j++){
-            const [a,b]=path[j-1], [c,d]=path[j]
-            diagonal(side*a,b,side*c,d,0,4.7-j*.8,iron)
-            diagonal(side*a,b,side*c,d,-5,4.7-j*.8,iron)
-            diagonal(side*a,b,-side*c,d,-2,.7,iron)
-          }
-        }
-        part(0,17,0,24,2,11,iron)
-        part(0,29,0,16,2,8,iron)
-        part(0,63,0,6,3,6,iron)
-        part(0,65,0,1,9,1,iron)
-        break
-      case 'atom':
-        for(const [x,y] of [[0,60],[-16,48],[16,48],[-16,25],[16,25],[0,13],[0,37]]){
-          part(x,y-5,0,10,10,10,glass,3)
-          if(x||y!==37)diagonal(x,y,0,37,0,1.4,glass)
-          if(x)diagonal(x,y,0,y>36?60:13,0,1.5,glass)
-        }
-        for(const x of [-16,16])diagonal(x,47,x,0,0,1.4,glass)
-        part(0,0,0,3,13,3,glass,1)
-        break
-      case 'bridge': case 'viaduct':
-        for(const x of [-51,-34,-17,0,17,34,51])part(x,0,0,3,22,6,stone)
-        part(0,21,0,117,3,9,iron)
-        if(type==='bridge'){
-          const red=0x913f32
-          for(const x of [-29,29])part(x,0,0,3,53,4,red)
-          for(let i=-57;i<57;i+=3) {
-            const h=x=>28+23*(1-Math.cos(x*Math.PI/29))/2
-            diagonal(i,h(i),i+3,h(i+3),0,.8,red)
-            part(i,23,0,.32,h(i)-23,.32,red)
-          }
-        } else tower(18,34,13)
-        break
-      case 'munich': case 'minster':
-        part(0,0,-5,24,26,13,stone)
-        part(0,25,-5,25,6,14,0x733e34)
-        for(const x of [-8,8]){
-          tower(x,41,5,copper,7)
-          if(type==='munich')part(x,40,0,8,8,8,copper,3)
-        }
-        break
-      case 'castle': case 'fort':
-        part(0,0,0,47,24,17,stone)
-        for(const x of [-20,-10,0,10,20])tower(x,29+(x===0?9:0),type==='castle'?15:6,copper,7)
-        if(type==='castle')dome(0,27,15)
-        break
-      case 'basilica': case 'parliament':
-        part(0,0,0,50,21,23,stone)
-        dome(0,21,22)
-        for(const x of [-21,-16,16,21])tower(x,25,type==='parliament'?19:7,copper)
-        for(let x=-22;x<24;x+=3)part(x,6,11.8,1,11,1,bone)
-        break
-      case 'bank': case 'gates': case 'palace':
-        for(const side of [-1,1]){
-          const h=type==='gates'?46:side<0?35:53
-          const tilt=type==='gates'?side*.22:0
-          part(17*side,0,0,15,h,15,glass,0,tilt)
-          for(let j=0;j<h;j+=3)part(17*side-(j-h*.5)*tilt,j,0,15.2,.6,15.2,bone,0,tilt)
-        }
-        if(type!=='gates'){
-          part(0,0,0,17,32,14,stone)
-          part(0,31,0,11,23,11,stone)
-          part(0,53,0,6,6,6,slate)
-          part(0,59,0,1,9,1,iron)
-        }
-        break
-      case 'port': case 'elbe':
-        for(const x of [-29,28]){
-          part(x,0,0,2,34,3,0x86533d)
-          part(x+5,30,0,32,1,2,0x86533d)
-          diagonal(x,34,x+18,30,0,.5,iron)
-          part(x+14,21,0,.3,9,.3,iron)
-        }
-        if(type==='elbe'){
-          part(0,0,0,42,19,21,0x894935)
-          for(let i=0;i<21;i++)part(-20+i*2,19,0,2,20+5*Math.sin(i*.65)+.39*i,22,glass)
-        }
-        break
-      case 'sagrada':
-        for(const x of [-17,-11,-5,0,5,11,17])tower(x,32-Math.abs(x)*.68,29-Math.abs(x)*.45,stone,6)
-        break
-      case 'campanile': case 'clock':
-        tower(0,41,14,copper,9)
-        part(0,30,4.6,6,6,.45,bone,3)
-        diagonal(0,33,0,35,5,.36,slate)
-        diagonal(0,33,2,32,5,.36,slate)
-        break
-      default:
-        part(0,0,-4,23,24,18,stone)
-        part(0,24,-4,25,11,18,slate,2)
-        for(const x of type==='cathedral'?[-7,7]:[0])tower(x,36,26,slate,8)
-    }
-  }
-
   let previous=-1
   function assemble(leg) {
     for(const batch of batches)batch.count=0
@@ -379,18 +249,10 @@ export function cityApproach(scene) {
         part(x,h,z,w+.6,.75,12,slate)
         part(x+w*.16,h,z,3,2,3,slate)
         if(random()>.46)part(x-w*.27,h,z,.56,2+random()*5,.67,iron)
-        if(random()>.68)part(x,h+.5,z,w*.98,3.15,12,0x814537,2)
+        if(random()>.68)part(x,h+.5,z,w*.98,3.15,12,0x814537,1)
       }
     }
-    const before=batches.map(batch=>batch.count)
-    landmark(leg.landmark)
-    const matrix=new T.Matrix4()
-    for(const [n,batch] of batches.entries()){
-      for(let i=before[n];i<batch.count;i++){
-        batch.getMatrixAt(i,matrix)
-        matrix.elements[12]+=(leg.index%2?-1:1)*(['bridge','viaduct'].includes(leg.landmark)?92:70)
-        batch.setMatrixAt(i,matrix)
-      }
+    for(const batch of batches){
       batch.visible=batch.count>0
       batch.instanceMatrix.needsUpdate=true
       if(batch.instanceColor)batch.instanceColor.needsUpdate=true
@@ -401,6 +263,7 @@ export function cityApproach(scene) {
     // until its back row has passed the camera, including on the last lap.
     const trail=Math.min(frame.distance,260)
     const leg=routeAt(frame.distance-trail)
+    landmark(frame,leg,trail)
     const z=leg.remaining-trail+24
     nightLights.value=scene.userData.region.dusk
     district.visible=z<840&&z> -220
@@ -414,9 +277,9 @@ export function cityApproach(scene) {
   }
 }
 
-function gantries(scene) {
+function gantries(scene,profile) {
   const sign=directionSign()
-  const city=cityApproach(scene)
+  const city=cityApproach(scene,profile)
   let lastIndex=-1
   const group = new T.Group()
   const steel=new T.MeshStandardMaterial({color:0x898783,roughness:.65,metalness:.6})
@@ -480,7 +343,7 @@ function gantries(scene) {
       sign.paint(97+index*615)
       lastIndex=index
     }
-    locate(group,frame,97+index*615-distance)
+    locate(group,frame,gantryAhead(distance))
     locate(bridge,frame,overpassAhead(distance))
   }
 }
@@ -489,7 +352,7 @@ export function landscape(scene, valley, trees, grove, profile) {
   const background=terrainSky(scene,valley)
   const mountainRange=highlands(scene,profile)
   const woods=forest(scene,trees,grove,profile)
-  const structures=gantries(scene)
+  const structures=gantries(scene,profile)
   const roadsideObjects=roadside(scene)
   return (frame,camera)=>{
     background(frame,camera)
@@ -606,7 +469,9 @@ function roadside(scene) {
   const tmp=new T.Object3D()
   function wall(frame,start) {
     const place=sceneryAt(frame.distance+start+118)
-    const active=start<340&&start> -250&&(place.type==='forest'||place.type==='city')
+    const leg=routeAt(Math.round(frame.distance+start+118))
+    const active=start<340&&start> -250&&leg.remaining>LANDMARK_LEAD+535&&
+      leg.passed>5&&(place.type==='forest'||place.type==='city')
     for(const obj of [panels,posts,cap])obj.visible=active
     if(!active)return
     for(let i=0;i<=58;i++) {
@@ -634,7 +499,8 @@ function roadside(scene) {
     const plaque=Math.floor((distance+440)/500)
     kmSign(frame,75+plaque*500-distance,plaque)
     const boardIndex=Math.floor((distance+1595)/1800)
-    destinations(frame,221+boardIndex*1800-distance,boardIndex)
+    const location=221+boardIndex*1800
+    destinations(frame,routeAt(location).remaining<LANDMARK_LEAD+285?500:location-distance,boardIndex)
     wall(frame,(1074-distance%1800+1800)%1800-264)
   }
 }

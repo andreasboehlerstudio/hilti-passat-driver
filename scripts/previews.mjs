@@ -6,11 +6,11 @@ import {stagesForMenu} from '../src/route.js'
 // Distances in metres to each destination. Select the most recognizable
 // section of the leg, from early lakeside runs to the last city approach.
 const samples={
-  0:1860,1:2115,2:2680,3:3350,4:2780,5:4090,6:850,
+  0:405,1:2115,2:2680,3:3350,4:2780,5:4090,6:850,7:410,
   8:4040,9:3130,10:4090,11:3350,12:3900,13:4080,14:1630,
-  15:4020,16:3980,17:4120,19:4030,21:2700,22:890,24:4040,25:4130,
-  28:330,29:410,30:2050,32:2380,33:2015,34:3580,35:4275,36:2025,
-  37:330,38:3970,39:3780,41:1950,42:1525,43:1675,
+  15:4020,16:3980,17:4120,18:460,19:4030,21:2700,22:890,24:4040,25:4130,
+  28:456,29:410,30:2050,32:365,33:2015,34:3580,35:4275,36:2025,
+  37:330,38:3970,39:3780,40:478,41:1950,42:1525,43:1675,
 }
 const options=process.argv.slice(2)
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,headless:true,args:['--enable-unsafe-swiftshader']})
@@ -24,6 +24,7 @@ try{
   const errors=[]
   page.on('pageerror',err=>errors.push(err.message))
   page.on('console',msg=>{if(msg.type()==='error')errors.push(msg.text())})
+  await page.route('**/@vite/client*',r=>r.fulfill({contentType:'text/javascript',body:''}))
   await page.route('**/src/main.js*',r=>r.fulfill({contentType:'text/javascript',body:`
     import {createDrive} from '/src/drive.js'
     import {createRun,step,FLASH} from '/src/sim.js'
@@ -55,7 +56,7 @@ try{
   for(const leg of targets){
     const number=String(leg.index+1).padStart(2,'0')
     const pick=options.find(w=>w.startsWith('--at='))
-    const m=pick?Number(pick.slice(5)):leg.length-(Number(options.find(s=>s.startsWith('--before='))?.slice(9))||samples[leg.index]||295)
+    const m=pick?Number(pick.slice(5)):leg.length-(Number(options.find(s=>s.startsWith('--before='))?.slice(9))||samples[leg.index]||396)
     const result=await page.evaluate(data=>window.renderDrive(data),{leg,m,detail})
     if(errors.length)throw Error(errors.join('\n').slice(-2600))
     const bytes=Buffer.from(result.split(',')[1],'base64')

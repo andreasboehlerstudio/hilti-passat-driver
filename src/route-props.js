@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { routeAt, stagesForMenu } from './route.js'
+import { routeAt, stagesForMenu, LANDMARK_LEAD } from './route.js'
 import { region } from './regions.js'
 
 // Shared primitive batches, independent of the number of buildings.
@@ -374,14 +374,18 @@ function station(number,compact) {
     }
   }
 
-  // Leave the last stretch open for each destination's existing skyline.
+  // Keep the entire cell out of the approach. A bridge reaches 112 m
+  // from its station, plus up to 33 m of longitudinal offset on a bend.
+  // Protect the back of the preceding city too, including across laps.
+  const reach=145
+  const fromStart=leg.progress*stagesForMenu[leg.index].length
   // Choose the bridge span only when no concrete overpass crosses its stays.
   const side=(number+leg.index)%2===0?1:-1
   const roadBridge=Math.abs(517.5-((s+164)%1035))
   const clear=roadBridge>119
-  const first=leg.progress*stagesForMenu[leg.index].length<345
+  const first=fromStart<80+reach-LANDMARK_LEAD+stride
   const phase=(number+leg.index)%5
-  if(leg.remaining>355) {
+  if(leg.remaining>LANDMARK_LEAD+645+reach && fromStart>80+reach-LANDMARK_LEAD) {
     switch(type){
       case 'coast':
         if(clear&&(first||phase===1||phase===2))cableBridge()

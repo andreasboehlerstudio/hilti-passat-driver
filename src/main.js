@@ -1,4 +1,5 @@
 import { createRun, step, LEFT, RIGHT, GAS, BRAKE, FLASH, BLINK, HZ } from './sim.js'
+import { DriverVoice } from './voice.js'
 import { DriveAudio } from './audio.js'
 import { getBoard, buildReplay, submitScore, subscribe } from './leaderboard.js'
 import { attachTouch } from './device.js'
@@ -12,6 +13,8 @@ const points=new Intl.NumberFormat('de-DE')
 const km=m=> (m/1000).toLocaleString('de-DE',{minimumFractionDigits:2,maximumFractionDigits:2})+' km'
 const labels={maps:'Karte wählen',newsletter:'Newsletter',quality:'Grafik',end:'Feierabend!',paused:'Pause',help:'Spielhilfe',board:'Rangliste',error:'Startproblem'}
 const audio=new DriveAudio()
+const voice=new DriverVoice(audio)
+let quips=true,voiceTimer
 const controls=new Map()
 const flashButton=document.querySelector('[data-key="16"]')
 const scorePanel=document.querySelector('.score')
@@ -32,6 +35,7 @@ try{
   if(['auto','ultra','eco'].includes(saved))quality=saved
   best=BigInt(localStorage.getItem('hpd.best')||'0')
   sound=localStorage.getItem('hpd.sound')!=='off'
+  quips=localStorage.getItem('hpd.voice')!=='off'
 }catch { /* Private sessions can play without a saved record. */ }
 
 function saveLocal(key,value){
@@ -52,6 +56,8 @@ function show(name){
   pulse=0
   document.activeElement?.blur()
   if(name!=='play')audio.silence()
+  if(name!=='play'&&name!=='end')voice.pause()
+  el('voiceStatus').classList.remove('visible')
   if(name==='menu')el('record').textContent=best?'Rekord '+points.format(best):'Endlosfahrt'
   const panel=!!labels[name]
   el('overlay').hidden=!panel
@@ -317,7 +323,20 @@ async function board(force=false){
 el('ranking').onclick=()=>board()
 el('reload').onclick=()=>board(true)
 
+el('voice').onclick=()=>{
+  quips=!quips
+  saveLocal('voice',quips?'on':'off')
+  soundStatus()
+  const status=el('voiceStatus')
+  status.textContent=quips?(sound?'Sprüche an':'Sprüche an · Ton aus'):'Sprüche aus'
+  status.classList.add('visible')
+  clearTimeout(voiceTimer)
+  voiceTimer=setTimeout(()=>status.classList.remove('visible'),1550)
+}
 function soundStatus(){
+  voice.enable(quips&&sound)
+  el('voice').setAttribute('aria-pressed',String(quips))
+  el('voice').title=quips?'Sprüche ausschalten':'Sprüche einschalten'
   el('sound').querySelector('use').setAttribute('href',sound?'#volume':'#muted')
   el('sound').setAttribute('aria-label',sound?'Ton ausschalten':'Ton einschalten')
 }
@@ -341,6 +360,7 @@ el('fullscreen').onclick=async()=>{
 function finish(){
   show('crash')
   audio.crash()
+  voice.finish(run)
   const record=run.score>best
   if(record){
     best=run.score
@@ -526,6 +546,7 @@ function animate(now){
   if(run.crashed)return finish()
   audio.update(run,brake,!!(held&GAS),climate)
   audio.setIndicator(run.indicator&&run.indicatorPhase<20)
+  voice.update(run)
   pendingFrame=requestAnimationFrame(animate)
 }
 
@@ -551,6 +572,8 @@ async function start(){
     hud()
     draw(run,false,0)
     resume()
+    // First-time shader compilation on slower devices can block audio callbacks.
+    voice.start(run,stage)
   }catch(error){
     console.error(error)
     el('error').textContent='Die 3D-Ansicht konnte nicht starten. Prüfe, ob WebGL 2 und die Hardwarebeschleunigung im Browser verfügbar sind.'
@@ -590,7 +613,7 @@ window.addEventListener('keydown',event=>{
   }
 })
 window.addEventListener('keyup',event=>controls.delete(event.code))
-window.addEventListener('blur',pause)
+window.addEventListener('blur',()=>{pause();voice.pause()})
 window.addEventListener('resize',()=>{
   // The drawing buffer is reset on resize, even when the game clock is stopped.
   requestAnimationFrame(()=>{
@@ -598,7 +621,7 @@ window.addEventListener('resize',()=>{
   })
 })
 document.addEventListener('visibilitychange',()=>{
-  if(document.hidden){stopShowcase();pause()}
+  if(document.hidden){stopShowcase();pause();voice.pause()}
   else if(screen==='menu')queueShowcase()
 })
 const resetTouch = attachTouch(el('world'), press, controls, () => screen === 'play')

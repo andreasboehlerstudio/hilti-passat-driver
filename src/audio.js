@@ -83,7 +83,8 @@ export class DriveAudio {
     limiter.release.value = 0.14
     this.master.connect(filter(ctx, 'highpass', 34)).connect(limiter).connect(ctx.destination)
     this.drive = gain(ctx)
-    this.drive.connect(this.master)
+    this.engineMix = gain(ctx, 1)
+    this.drive.connect(this.engineMix).connect(this.master)
 
     this.noise = ctx.createBuffer(2, 4 * ctx.sampleRate, ctx.sampleRate)
     for (let channel = 0; channel < 2; channel++) {
@@ -259,6 +260,10 @@ export class DriveAudio {
     this.burst(3700, 870, 1.04, 0.044, 0.001, -0.24)
     this.burst(810, 360, 1.45, 0.065, 0.002, -0.24, 0.006)
     this.burst(2680, 980, 0.68, 0.046, 0.001, -0.21, 0.106)
+  }
+
+  duck(active) {
+    if (this.engineMix) fade(this.engineMix.gain, active ? .36 : 1, this.ctx.currentTime, active ? .045 : .23)
   }
 
   setIndicator(lit) {

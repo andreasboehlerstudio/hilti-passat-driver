@@ -5,6 +5,11 @@ import { sceneryAt, isWaterSide } from './regions.js'
 
 const densityAt=(s,side)=>.52+.36*Math.sin(s*.013+side)+.17*Math.sin(s*.033)
 
+// Taper both the canopy and the planted trees in world space. At 750 m
+// before the city the 645 m approach to the landmark is already clear.
+// urbanAt also covers the preceding city's outskirts after a lap boundary.
+const woodlandAt=s=>1-T.MathUtils.smoothstep(urbanAt(s),.04,.62)
+
 // Dither only the very distant silhouettes. This keeps depth testing and fog
 // for the foliage, with no transparent sorting and no movement of the roots.
 export function woodlandMaterial(map,snow,range,bank=false){
@@ -90,7 +95,7 @@ function canopy(scene,grove,side,snow){
       const x=frame.x(z)+side*(37-extent*5+5*Math.cos(s*.053))+(side<0?-6:0)
       const y=frame.y(z)-1
       const area=sceneryAt(s)
-      const height=isWaterSide(area,side)?0:(6+extent*15+2.2*Math.sin(s*.071))*(1-.82*urbanAt(s))*area.density
+      const height=isWaterSide(area,side)?0:(6+extent*15+2.2*Math.sin(s*.071))*woodlandAt(s)*area.density
       position.setXYZ(i,x+side*2,y+height,-z)
       position.setXYZ(i+count,x,y,-z)
       if(start!==last){
@@ -241,9 +246,13 @@ export function forest(scene,atlas,grove,profile){
         for(const tree of trees){
           const s=cell*8+tree.z,density=densityAt(s,tree.side)
           const area=sceneryAt(s)
-          tree.active=!isWaterSide(area,tree.side)&&density*area.density*(1-urbanAt(s)*(tree.type===3?.67:.88))>=tree.threshold
+          const cover=woodlandAt(s),bush=tree.type===3
+          const densityScale=bush?.33+.67*cover:cover
+          tree.active=!isWaterSide(area,tree.side)&&density*area.density*densityScale>=tree.threshold
           tree.y=ground(tree.x,tree.side,s,density*Math.min(1,area.density*1.45))
-          tree.h=tree.height*(.77+density*.41)
+          const size=bush?.22+.78*cover:1
+          tree.h=tree.height*(.77+density*.41)*size
+          tree.w=tree.width*size
         }
       }
       for(const tree of trees){
@@ -251,7 +260,7 @@ export function forest(scene,atlas,grove,profile){
         if(!tree.active||z>limit||z< -40)continue
         tmp.position.set(tree.x+frame.x(z),frame.y(z)+tree.y,-z)
         tmp.rotation.y=tree.angle-frame.yaw(z)
-        tmp.scale.set(tree.width,tree.h,tree.width)
+        tmp.scale.set(tree.w,tree.h,tree.w)
         tmp.updateMatrix()
         const i=counts[tree.type]++
         const batch=batches[tree.type]

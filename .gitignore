@@ -6,3 +6,6 @@ qa/tmp*
 concepts/
 .wrangler/
 debug.log
+
+qa/HILTI-Sprueche.zip
+qa/HILTI-Hoerproben.html

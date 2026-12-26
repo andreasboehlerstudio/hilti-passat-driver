@@ -15,6 +15,7 @@
     <symbol id="go" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
     <symbol id="cup" viewBox="0 0 24 24"><path d="M6 3h12v5c0 5-2 8-6 8S6 13 6 8zM6 5H2c0 5 1 7 5 7m11-7h4c0 5-1 7-5 7m-5 4v5m-5 0h10"/></symbol>
     <symbol id="tune" viewBox="0 0 24 24"><path d="M3 6h3m5 0h10M3 12h10m5 0h3M3 18h3m5 0h10"/><circle cx="8.5" cy="6" r="2.3"/><circle cx="15.5" cy="12" r="2.3"/><circle cx="8.5" cy="18" r="2.3"/></symbol>
+    <symbol id="speak" viewBox="0 0 24 24"><path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-8l-5 3v-3H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM8 10v2m4-4v6m4-4v2"/></symbol>
     <symbol id="volume" viewBox="0 0 24 24"><path d="M3 9v6h4l5 4V5L7 9zM16 8q4 4 0 8m3-11q7 7 0 14"/></symbol>
     <symbol id="muted" viewBox="0 0 24 24"><path d="M3 9v6h4l5 4V5L7 9zM16 9l6 6m0-6-6 6"/></symbol>
     <symbol id="full" viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6"/></symbol>
@@ -34,6 +35,8 @@
   <div id="intro"><img src="./studio.svg" alt="Andreas Boehler Studio"></div>
   <div id="tools">
     <button class="icon" id="graphics" aria-label="Grafik einstellen" title="Grafik einstellen"><svg><use href="#tune"/></svg></button>
+    <button class="icon" id="voice" aria-label="Beifahrersprüche" title="Sprüche ausschalten" aria-pressed="true"><svg viewBox="0 0 24 24"><use href="#speak"/><path d="M3 2 21 22"/></svg></button>
+    <span id="voiceStatus" role="status"></span>
     <button class="icon" id="sound" aria-label="Ton ausschalten"><svg><use href="#volume"/></svg></button>
     <button class="icon" id="fullscreen" aria-label="Vollbild"><svg><use href="#full"/></svg></button>
     <button class="icon" id="pauseGame" aria-label="Pause"><svg><use href="#pause"/></svg></button>
@@ -130,6 +133,7 @@
           <div><span>Pause</span><b>Esc</b></div>
         </div>
         <p>Lass links den <b>Blinker</b> an. Nach 1,4 Sekunden in Reichweite zieht der Vordermann in eine freie Lücke. Beim Spurwechsel geht dein Blinker aus.</p>
+        <p>Mit der <b>Sprechblase</b> schaltest du die Beifahrersprüche separat ein oder aus. Der Lautsprecher regelt den gesamten Spielton.</p>
         <p>Der Passat beschleunigt von selbst. Mit jedem freigeblinkten Überholmanöver auf der linken Spur steigt dein Multiplikator bis ×8. Eine Kollision beendet die Fahrt.</p><p>Wähle nach „Fahrt starten“ dein erstes Ziel. Die Europatour läuft danach automatisch weiter. Die Etappen sind verkürzt. Die Schilder zeigen Kartenkilometer, dein Ergebnis zählt die gefahrene Strecke. Unter Grafik kannst du das Wetter auswählen.</p>
       </div>
       <div id="quality" hidden>

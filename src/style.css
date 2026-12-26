@@ -520,3 +520,21 @@ body:not([data-screen="menu"]) #graphics{display:none}
   footer{bottom:max(1dvh,var(--safe-b))}
   #chooseMap{min-height:33px;padding:5px 9px;font-size:12px}
 }
+
+#voice[aria-pressed=true] path{display:none}
+#voice[aria-pressed=false] svg{opacity:.68}
+#voiceStatus{
+  position:absolute;right:max(3.25vw,calc(var(--safe-r) + 10px));top:calc(max(4.6vh,var(--safe-t)) + 55px);
+  background:#10141bed;border-radius:4px;padding:8px 12px;font-weight:700;font-size:14px;
+  pointer-events:none;opacity:0;transition:opacity .15s
+}
+#voiceStatus.visible{opacity:1}
+@media(max-width:385px){
+  body[data-screen="menu"] .studio{max-width:29vw}
+  #tools{gap:4px}
+  #tools .icon{width:37px;height:37px}
+}
+@media(max-width:610px) and (orientation:landscape){
+  .touch #tools{gap:4px}
+  .touch #tools .icon{width:36px;height:36px}
+}

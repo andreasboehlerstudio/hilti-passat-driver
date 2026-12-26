@@ -4,7 +4,8 @@ import * as T from 'three'
 import {alignment} from '../src/road.js'
 import {cityApproach} from '../src/landscape.js'
 import {createRouteProps} from '../src/route-props.js'
-import {stagesForMenu,routeLength} from '../src/route.js'
+import {chaseCamera} from '../src/chase.js'
+import {stagesForMenu,routeLength,LANDMARK_LEAD} from '../src/route.js'
 
 // Undo the exact tangent-space translation used to render the road.
 // A stationary model must have the same transform for all camera positions.
@@ -78,4 +79,74 @@ test('roadside buildings hold their footprint and orientation on both profiles',
       for(const [j,transform] of stationary.entries())assertSame(reference[j],transform,.0001)
     }
   }
+})
+
+test('all 44 landmarks are visible on approach, fixed clear of the lanes and passed before removal',()=>{
+  for(const compact of [false,true]){
+    const scene=new T.Scene()
+    scene.userData.region={dusk:.1}
+    const profile={compact,motion:{matches:false}}
+    const draw=cityApproach(scene,profile)
+    const site=scene.getObjectByName('City landmark')
+    const camera=new T.PerspectiveCamera(54,compact?390/844:16/9,.1,1060)
+    for(const leg of stagesForMenu){
+      const station=leg.start+leg.length-LANDMARK_LEAD
+      let anchor,seen=0
+      for(const z of [650,550,450,375,330,285,240,110,0,-100]){
+        const distance=station-z
+        const frame=alignment(distance)
+        draw(frame)
+        scene.updateMatrixWorld()
+        assert.ok(site.visible,leg.city+' missing at '+z)
+        const building=site.getObjectByName(leg.city)
+        assert.ok(building,leg.city)
+        const model=world(frame).multiply(building.matrixWorld)
+        if(!anchor)anchor=model
+        assertSame(anchor,model,1e-6)
+        if(z>=240){
+          chaseCamera(camera,{speed:350,x:0,distance},frame,profile)
+          camera.updateMatrixWorld()
+          const center=building.geometry.boundingBox.getCenter(new T.Vector3())
+            .applyMatrix4(building.matrixWorld).project(camera)
+          if(Math.abs(center.x)<.96&&Math.abs(center.y)<.96&&center.z<1)seen++
+        }
+        if(z===0){
+          const box=new T.Box3().setFromObject(site)
+          assert.ok(box.min.x>15||box.max.x< -20,leg.city+' overlaps the road')
+        }
+      }
+      assert.ok(seen>=3,leg.city+' outside chase view on approach ('+seen+')')
+      draw(alignment(station+125))
+      assert.equal(site.visible,false)
+    }
+  }
+})
+
+test('switching cities replaces pending background work, including a jump into the approach',t=>{
+  const jobs=new Map()
+  const scene=new T.Scene()
+  scene.userData.region={dusk:0}
+  const draw=cityApproach(scene)
+  let id=0
+  globalThis.requestIdleCallback=fn=>{jobs.set(++id,fn);return id}
+  globalThis.cancelIdleCallback=key=>jobs.delete(key)
+  t.after(()=>{
+    delete globalThis.requestIdleCallback
+    delete globalThis.cancelIdleCallback
+  })
+  const [a,b]=stagesForMenu
+  draw(alignment(a.start+350))
+  draw(alignment(a.start+351))
+  assert.equal(jobs.size,1)
+  draw(alignment(b.start+350))
+  assert.equal(jobs.size,1)
+  assert.ok(!jobs.has(1))
+  jobs.get(2)()
+  jobs.delete(2)
+  const site=scene.getObjectByName('City landmark')
+  assert.ok(site.getObjectByName(b.city))
+  draw(alignment(a.start+350))
+  draw(alignment(a.start+a.length-300))
+  assert.equal(jobs.size,0)
+  assert.ok(site.visible&&site.getObjectByName(a.city))
 })

@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { gantryAhead } from './route.js'
 import { sceneryAt, isWaterSide, overpassAhead } from './regions.js'
 
 // Road coordinates use metres from the centre of lane one and metres ahead.
@@ -269,7 +270,7 @@ export function buildRoad(scene,gravel,wood) {
     }
     surface.uniforms.travel.value=frame.distance%18000
     surface.uniforms.bridge.value=overpassAhead(frame.distance)
-    surface.uniforms.gantry.value=97+Math.floor((frame.distance+530)/615)*615-frame.distance
+    surface.uniforms.gantry.value=gantryAhead(frame.distance)
 
     surface.uniforms.flash.value=run.flash
     surface.uniforms.playerX.value=run.x
