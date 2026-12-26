@@ -1,0 +1,8 @@
+node_modules/
+dist/
+qa/*.png
+qa/*.webm
+qa/tmp*
+concepts/
+.wrangler/
+debug.log
