@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { createWeather } from './weather.js'
 import { graphicsProfile } from './device.js'
+import { chaseCamera, steeringAngle } from './chase.js'
 import {makeLens} from './optics.js'
 import { createPassat, updatePassat } from './passat.js'
 import { createTrafficVehicle, signalVehicle } from './traffic.js'
@@ -180,7 +181,7 @@ export async function createDrive(canvas,mode='auto') {
   const road=buildRoad(scene,gravel,wood)
   const scenery=landscape(scene,valley,trees,grove,profile)
   const cars=vehicles(scene,addShadow)
-  let follow=0, previous=0, roll=0
+  let stageStart=0
   let quality=1, steady=0
   function resize(){
     camera.aspect=innerWidth/innerHeight
@@ -194,8 +195,6 @@ export async function createDrive(canvas,mode='auto') {
   let measured=0, frames=0
   function draw(run,brake,dt=1/60,shot=null){
     if(run.tick===0) {
-      previous=follow=run.x
-      roll=0
       measured=frames=0
     }
     if (!shot&&profile.mode!=='ultra'&&dt>0&&dt<.2) {
@@ -213,7 +212,7 @@ export async function createDrive(canvas,mode='auto') {
         measured=frames=0
       }
     }
-    const frame=alignment(run.distance)
+    const frame=alignment(run.distance+(shot?0:stageStart))
     frame.sunX=T.MathUtils.clamp(-.33*camera.aspect+.087,-.262,-.065)
     const sunBearing=frame.sunX-frame.heading
     sun.position.set(17*Math.sin(sunBearing),4.3,-17*Math.cos(sunBearing))
@@ -221,37 +220,24 @@ export async function createDrive(canvas,mode='auto') {
     const overcast=sky.cloud
     road(frame,run)
     cars(frame,run)
-    const lean = Math.min(1,Math.max(-1,(run.x-previous)/Math.max(.001,dt)/12))
-    follow = T.MathUtils.damp(follow,run.x,10,dt)
-    roll = T.MathUtils.damp(roll,lean,13,dt)
-    previous=run.x
     player.position.x=run.x
-    player.rotation.y=-roll*.102
-    player.rotation.z=-roll*.037
-    player.position.y=.003*Math.sin(run.distance*.85)
+    player.rotation.y=shot?0:steeringAngle(run)
     updatePassat(player,brake,run.distance,run.flash)
     light.position.set(run.x,.72,-2)
     light.target.position.set(run.x,.52,-50)
     light.intensity=run.flash*1200
-    const bridge=Math.abs(517.5-((run.distance+164)%1035))
+    const bridge=Math.abs(517.5-((frame.distance+164)%1035))
     const daylight=T.MathUtils.smoothstep(bridge,4.2,8.5)
-    const roadside=run.distance+2.55*(24+run.x)
+    const roadside=frame.distance+2.55*(24+run.x)
     const density=.52+.36*Math.sin(roadside*.013-1)+.17*Math.sin(roadside*.033)
-    const shade=Math.sin(run.distance*.055-run.x*.077)+.32*Math.sin(run.distance*.421-run.x*.68)
+    const shade=Math.sin(frame.distance*.055-run.x*.077)+.32*Math.sin(frame.distance*.421-run.x*.68)
     const direct=daylight*(1-.64*T.MathUtils.smoothstep(density,.21,.65)*(1-T.MathUtils.smoothstep(shade,-1.1,-.38)))
     sun.intensity=(.22+3.83*direct)*(1-.992*overcast)
     hemi.intensity=.79+daylight*.64+.25*overcast+.43*sky.snow
     hemi.color.setRGB(.91-.24*overcast,.90-.11*overcast,1)
     bounce.intensity=(.43+.39*direct)*(1-.64*overcast)
     scene.environmentIntensity=(.51+.29*daylight)*(1-.45*overcast+.18*sky.snow)
-    const boost=T.MathUtils.clamp((run.speed-204)/261,0,1)
-    const narrow=Math.max(0,1.37-camera.aspect)
-    const motion=profile.motion.matches ? 0 : 1
-    camera.fov=43+boost*6.2*motion+narrow*23
-    camera.updateProjectionMatrix()
-    camera.position.set(follow*.64+run.x*.36,2.29+.18*boost+narrow*.87,7.01+1.48*narrow)
-    camera.rotation.order='YXZ'
-    camera.rotation.set(-(.141+narrow*.064), (follow-run.x)*.052-frame.yaw(38)*.36, -roll*.017*motion)
+    chaseCamera(camera,run,frame,profile)
     if(shot){
       const p=shot.progress
       const portrait=camera.aspect<1
@@ -266,11 +252,11 @@ export async function createDrive(canvas,mode='auto') {
       const yaw=Math.atan2(x,z)+Math.atan((portrait ? .015 : .361)*tan*camera.aspect)
       camera.rotation.set(-Math.atan2(height-.78,Math.hypot(x,z))+(portrait?.055:.115)*tan,yaw,0)
     }
-    if(!shot)lens.shake(camera,run)
     scenery(frame,camera)
     lens(scene,camera,frame,shot ? 0 : run.speed,player,1-overcast)
     return sky
   }
+  draw.setStage=start=>{stageStart=start}
   draw.setWeather=mode=>{climate=mode}
   draw.setQuality=next=>{
     if(profile.mode===next)return

@@ -63,6 +63,12 @@ const legs=stages.map(([city,km,landmark,roads,via],index)=>{
   return {city,km,landmark,sections,index,length,start,end:total,via}
 })
 export const routeLength=total
+export const stagesForMenu=legs.map(({index,city,start,sections,km,length})=>{
+  const from=legs.at(index-1).city
+  const {road,country}=sections[0]
+  return {index,from,city,start,road,country,km,length}
+})
+
 function legAt(m) {
   let low=0,high=legs.length-1
   while(low<high){

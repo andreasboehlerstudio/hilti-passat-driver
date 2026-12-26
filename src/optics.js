@@ -153,19 +153,5 @@ export function makeLens(renderer,profile){
     renderer.render(stage,camera)
   }
 
-  // Sample several road wavelengths rather than adding random shake per frame.
-  // Position, pitch and roll stay coherent while braking, pausing and replaying.
-  render.shake=(view,run)=>{
-    if(profile.motion.matches||run.speed<155)return
-    const a=T.MathUtils.clamp((run.speed-155)/310,0,1)**1.35*(profile.compact ? .54 : 1)
-    const s=run.distance
-    const ripple=Math.sin(s*.279)+.39*Math.sin(s*.441+1.6)+.19*Math.sin(s*.631)
-    const sway=Math.sin(s*.138+.36)+.46*Math.sin(s*.311-1.)
-    view.position.y+=a*.008*ripple
-    view.position.x+=a*.004*sway
-    view.rotation.x+=a*.00095*(.56*ripple+.44*Math.sin(s*.188))
-    view.rotation.y+=a*.00055*sway
-    view.rotation.z+=a*.00115*Math.sin(s*.131+ripple*.31)
-  }
   return render
 }

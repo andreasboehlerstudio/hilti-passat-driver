@@ -48,7 +48,14 @@
         <button id="newsMenu"><svg><use href="#envelope"/></svg>Newsletter</button>
       </div>
     </div>
-    <footer><span class="route">A 5</span> Breisgau – Basel <b></b> <span id="record">Endlosfahrt</span></footer>
+    <footer>
+      <button id="chooseMap" aria-haspopup="dialog">
+        <span class="route" id="menuRoad">A 5</span>
+        <span id="menuDestination">Basel</span>
+        <strong>Karte wählen</strong><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+      </button>
+      <span id="record">Endlosfahrt</span>
+    </footer>
   </main>
 
   <div id="hud">
@@ -74,6 +81,16 @@
     <section class="panel" role="dialog" aria-modal="true" aria-labelledby="heading">
       <button id="dismiss" class="icon" aria-label="Schließen"><svg><use href="#close"/></svg></button>
       <h2 id="heading"></h2>
+      <div id="maps" hidden>
+        <p>Wähle dein erstes Ziel. Danach geht die Europatour automatisch weiter.</p>
+        <div class="citySearch">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+          <input type="search" id="findCity" placeholder="Zielstadt suchen" aria-label="Zielstadt suchen" autocomplete="off" spellcheck="false">
+          <small id="cityCount" aria-live="polite"></small>
+        </div>
+        <div id="stageList" role="group" aria-label="Etappen"></div>
+        <p id="noCity" hidden>Kein Ziel gefunden. Probiere einen anderen Stadtnamen.</p>
+      </div>
       <div id="help" hidden>
         <p>Bleib links und halte mindestens <b>180 km/h</b>. Nur dort sammelst du Punkte. Nach zwei Sekunden unter 180 verlierst du auf jeder Spur 600 Punkte pro Sekunde.</p>
         <p>Leuchtet das blaue Fernlichtsymbol, kannst du den Vordermann wegblinken. Sein Blinker bestätigt das Manöver. Ist die Mitte belegt, bremse, bis er Platz hat.</p>

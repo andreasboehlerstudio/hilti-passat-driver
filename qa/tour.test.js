@@ -1,10 +1,24 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import * as T from 'three'
-import {routeAt,boardAt,routeLength} from '../src/route.js'
+import {routeAt,boardAt,routeLength,stagesForMenu} from '../src/route.js'
 import {weatherAt} from '../src/weather.js'
 import {forest} from '../src/trees.js'
 import {alignment} from '../src/road.js'
+
+test('all menu stages start on the correct road and lead to the next destination',()=>{
+  assert.equal(stagesForMenu.length,44)
+  let start=0,from='Breisgau'
+  for(const [index,stage] of stagesForMenu.entries()){
+    const {city,road,country,km,remaining:length,next}=routeAt(start)
+    assert.deepEqual(stage,{index,from,city,start,road,country,km,length})
+    start+=length
+    from=city
+    assert.equal(next,stagesForMenu[(index+1)%stagesForMenu.length].city)
+    assert.equal(routeAt(start).city,next)
+  }
+  assert.equal(start,routeLength)
+})
 
 test('tour distances decrease and the final motorway reconnects to the first leg',()=>{
   let previous,seen=new Set()

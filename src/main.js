@@ -2,22 +2,24 @@ import { createRun, step, LEFT, RIGHT, GAS, BRAKE, FLASH, HZ } from './sim.js'
 import { DriveAudio } from './audio.js'
 import { getBoard, buildReplay, submitScore, subscribe } from './leaderboard.js'
 import { attachTouch } from './device.js'
-import { routeAt } from './route.js'
+import { routeAt, stagesForMenu } from './route.js'
 import { createDrive } from './drive.js'
 
 const el=id=>document.getElementById(id)
 const points=new Intl.NumberFormat('de-DE')
 const km=m=> (m/1000).toLocaleString('de-DE',{minimumFractionDigits:2,maximumFractionDigits:2})+' km'
-const labels={newsletter:'Newsletter',quality:'Grafik',end:'Feierabend!',paused:'Pause',help:'Spielhilfe',board:'Rangliste',error:'Startproblem'}
+const labels={maps:'Karte wählen',newsletter:'Newsletter',quality:'Grafik',end:'Feierabend!',paused:'Pause',help:'Spielhilfe',board:'Rangliste',error:'Startproblem'}
 const audio=new DriveAudio()
 const controls=new Map()
 const flashButton=document.querySelector('[data-key="16"]')
 const scorePanel=document.querySelector('.score')
-let quality='auto', weather='auto'
+let quality='auto', weather='auto', stage=stagesForMenu[0]
 let screen='intro', sound=true, best=0n, run, seed, inputs, pulse=0, lastMask=0
 let draw, loading, lastTime, remainder=0
 let pendingFrame=0
 try{
+  const destination=localStorage.getItem('hpd.stage')
+  stage=stagesForMenu.find(s=>s.city===destination)||stage
   const storedSky=localStorage.getItem('hpd.weather')
   if(['auto','clear','rain','snow'].includes(storedSky))weather=storedSky
   const saved=localStorage.getItem('hpd.graphics')
@@ -34,7 +36,11 @@ function show(name){
   stopShowcase()
   screen=name
   document.body.dataset.screen=name
-  if(name==='menu')queueShowcase()
+  if(name==='menu'){
+    el('menuRoad').textContent=stage.road
+    el('menuDestination').textContent=stage.city
+    queueShowcase()
+  }
   controls.clear()
   resetTouch()
   pulse=0
@@ -45,7 +51,7 @@ function show(name){
   el('overlay').hidden=!panel
   if(!panel)return
   el('heading').textContent=labels[name]
-  for(const id of ['newsletter','quality','help','board','error','stats'])el(id).hidden=id!==(name==='end'?'stats':name)
+  for(const id of ['maps','newsletter','quality','help','board','error','stats'])el(id).hidden=id!==(name==='end'?'stats':name)
   el('confirm').querySelector('span').textContent=({end:'Nochmal fahren',paused:'Weiterfahren',error:'Neu laden'})[name]||'Zurück'
   el('home').hidden=!['end','paused','error'].includes(name)
   el('dismiss').hidden=name==='end'||name==='error'
@@ -68,7 +74,8 @@ function queueShowcase(){
     const demo=createRun(100+index)
     demo.cars=demo.cars.filter(car=>car.z>55)
     const start=performance.now()
-    const offset=[innerWidth<innerHeight?235:142,1860,3520,1110,75080,110290][index%6]
+    const offset=stage.index!==0&&index%6===0?stage.start+stage.length-550:
+      [innerWidth<innerHeight?235:142,1860,3520,1110,75080,110290][index%6]
     let previous=start-50
     function track(now){
       if(screen!=='menu'||document.hidden)return stopShowcase()
@@ -126,6 +133,62 @@ el('graphics').onclick=()=>{
   show('quality')
 }
 el('rules').onclick=()=>show('help')
+
+const citySearch=el('findCity'),stageList=el('stageList')
+const normalizeCity=name=>name.toLowerCase().normalize('NFD').replace(/\p{M}/gu,'').replace(/([aou])e/g,'$1')
+const choices=stagesForMenu.map(leg=>{
+  const button=document.createElement('button')
+  button.className='stage'
+  const number=document.createElement('small')
+  number.textContent=String(leg.index+1).padStart(2,'0')
+  const name=document.createElement('strong')
+  name.textContent=leg.city
+  const from=document.createElement('span')
+  from.textContent='ab '+leg.from
+  const length=document.createElement('small')
+  length.textContent=leg.km+' km'
+  button.append(number,name,from,length)
+  button.onclick=()=>{
+    stage=leg
+    sceneNumber=0
+    saveLocal('stage',stage.city)
+    menu()
+  }
+  stageList.append(button)
+  return button
+})
+function filterCities(){
+  const q=normalizeCity(citySearch.value.trim())
+  let visible=0
+  for(const leg of stagesForMenu){
+    const button=choices[leg.index]
+    button.hidden=!normalizeCity(leg.city).includes(q)
+    button.setAttribute('aria-pressed',String(leg===stage))
+    if(!button.hidden)visible++
+  }
+  el('noCity').hidden=visible!==0
+  el('cityCount').textContent=visible+' / '+choices.length
+  stageList.scrollTop=0
+}
+el('chooseMap').onclick=()=>{
+  show('maps')
+  citySearch.value=''
+  filterCities()
+  const current=choices[stage.index]
+  stageList.scrollTop=current.offsetTop-(stageList.clientHeight-current.offsetHeight)/2
+}
+citySearch.oninput=filterCities
+citySearch.onkeydown=event=>{
+  if(event.key==='Escape'){
+    event.preventDefault()
+    event.stopPropagation()
+    menu()
+  }else if(event.key==='Enter'){
+    event.preventDefault()
+    event.stopPropagation()
+    choices.find(b=>!b.hidden)?.click()
+  }
+}
 el('home').onclick=menu
 el('confirm').onclick=()=>{
   if(screen==='end')start()
@@ -135,7 +198,7 @@ el('confirm').onclick=()=>{
 }
 el('dismiss').onclick=closePanel
 el('overlay').onclick=event=>{
-  if(event.target===el('overlay')&&['quality','board','help','newsletter'].includes(screen))closePanel()
+  if(event.target===el('overlay')&&['maps','quality','board','help','newsletter'].includes(screen))closePanel()
 }
 
 async function board(force=false){
@@ -296,7 +359,7 @@ for(let i=0;i<=58;i++){
 }
 let lit=-1,previousRoute=''
 function hud(){
-  const target=routeAt(run.distance)
+  const target=routeAt(stage.start+run.distance)
   const key=target.city+target.km+target.road+target.country
   if(key!==previousRoute){
     el('routeNumber').textContent=target.road
@@ -384,6 +447,7 @@ async function start(){
     if(!['menu','end'].includes(screen))return
     submission++
     seed=crypto.getRandomValues(new Uint32Array(1))[0]
+    draw.setStage(stage.start)
     run=createRun(seed)
     inputs=[]
     lastMask=remainder=0
