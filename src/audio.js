@@ -261,12 +261,21 @@ export class DriveAudio {
     this.burst(2680, 980, 0.68, 0.046, 0.001, -0.21, 0.106)
   }
 
+  setIndicator(lit) {
+    if (!!lit === !!this.indicatorLit) return
+    this.indicatorLit = !!lit
+    if (!this.enabled || !this.ctx) return
+    this.burst(lit ? 2950 : 1920, lit ? 910 : 580, .94, .064, .001, -.26)
+    this.burst(lit ? 1030 : 710, lit ? 465 : 339, .68, .054, .001, -.26, .008)
+  }
+
   menuClick() {
     if (!this.enabled || !this.ctx) return
     this.burst(1950, 430, 0.68, 0.067, 0.002, 0, 0, this.master)
   }
 
   silence() {
+    this.indicatorLit = false
     this.running = false
     if (this.ctx) fade(this.drive.gain, 0, this.ctx.currentTime, 0.012)
   }

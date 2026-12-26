@@ -1,9 +1,10 @@
-import { createRun, step, LEFT, RIGHT, GAS, BRAKE, FLASH, HZ } from './sim.js'
+import { createRun, step, LEFT, RIGHT, GAS, BRAKE, FLASH, BLINK, HZ } from './sim.js'
 import { DriveAudio } from './audio.js'
 import { getBoard, buildReplay, submitScore, subscribe } from './leaderboard.js'
 import { attachTouch } from './device.js'
 import { routeAt, stagesForMenu } from './route.js'
 import { region } from './regions.js'
+import { citySubjects } from './cities.js'
 import { createDrive } from './drive.js'
 
 const el=id=>document.getElementById(id)
@@ -14,11 +15,15 @@ const audio=new DriveAudio()
 const controls=new Map()
 const flashButton=document.querySelector('[data-key="16"]')
 const scorePanel=document.querySelector('.score')
+const indicatorButton=document.querySelector('[data-key="32"]')
+const indicatorInfo=el('indicatorInfo')
+let mapView='city'
 let quality='auto', weather='auto', stage=stagesForMenu[0]
 let screen='intro', sound=true, best=0n, run, seed, inputs, pulse=0, lastMask=0
 let draw, loading, lastTime, remainder=0
 let pendingFrame=0
 try{
+  if(localStorage.getItem('hpd.mapView')==='road')mapView='road'
   const destination=localStorage.getItem('hpd.stage')
   stage=stagesForMenu.find(s=>s.city===destination)||stage
   const storedSky=localStorage.getItem('hpd.weather')
@@ -140,7 +145,9 @@ el('rules').onclick=()=>show('help')
 const citySearch=el('findCity'),stageList=el('stageList')
 const normalizeCity=name=>name.toLowerCase().normalize('NFD').replace(/\p{M}/gu,'').replace(/([aou])e/g,'$1')
 const terrainFilters=Array.from(el('mapFilters').querySelectorAll('button'))
-let terrain=terrainFilters[0]
+const viewButtons=Array.from(el('mapView').querySelectorAll('button'))
+const renderMapImages=[]
+let terrain=terrainFilters[0],startOnSelect=false,mapSession=0
 const choices=stagesForMenu.map(leg=>{
   const button=document.createElement('button')
   button.className='stage'
@@ -152,14 +159,29 @@ const choices=stagesForMenu.map(leg=>{
   img.alt=''
   img.loading='lazy'
   img.decoding='async'
-  img.src='./previews/'+number.textContent+'.webp'
+  const photo='./cities/'+number.textContent+'.jpg'
+  const preview='./previews/'+number.textContent+'.webp'
   shot.append(img,number)
   const copy=document.createElement('span')
   copy.className='stageCopy'
   const name=document.createElement('strong')
   name.textContent=leg.city
   const scene=document.createElement('span')
-  scene.textContent=region(leg.city).title
+  const route=region(leg.city)
+  const subject=citySubjects[leg.index]
+  let photoAvailable=true
+  function renderImage(){
+    const usePhoto=mapView==='city'&&photoAvailable
+    const src=usePhoto?photo:preview
+    scene.textContent=usePhoto?subject:route.title
+    if(img.getAttribute('src')!==src)img.src=src
+  }
+  img.onerror=()=>{
+    if(img.getAttribute('src')!==photo)return
+    photoAvailable=false
+    renderImage()
+  }
+  renderMapImages.push(renderImage)
   const from=document.createElement('span')
   from.textContent='ab '+leg.from
   const length=document.createElement('small')
@@ -169,17 +191,29 @@ const choices=stagesForMenu.map(leg=>{
   stats.append(from,length)
   copy.append(name,scene,stats)
   button.append(shot,copy)
-  button.dataset.terrain=region(leg.city).type
-  button.dataset.search=normalizeCity(leg.city+' '+scene.textContent)
+  button.dataset.terrain=route.type
+  button.dataset.search=normalizeCity([leg.city,route.title,subject].join(' '))
   button.onclick=()=>{
+    if(el('start').disabled)return
     stage=leg
     sceneNumber=0
     saveLocal('stage',stage.city)
-    menu()
+    if(startOnSelect)start()
+    else menu()
   }
   stageList.append(button)
   return button
 })
+function updateMapView(){
+  for(const button of viewButtons)button.setAttribute('aria-pressed',String(button.dataset.view===mapView))
+  for(const renderImage of renderMapImages)renderImage()
+}
+for(const button of viewButtons)button.onclick=()=>{
+  if(mapView===button.dataset.view)return
+  mapView=button.dataset.view
+  saveLocal('mapView',mapView)
+  updateMapView()
+}
 function filterCities(){
   const q=normalizeCity(citySearch.value.trim())
   const types=terrain.dataset.terrain.split(' ')
@@ -216,13 +250,21 @@ function sizeGallery(){
 }
 window.visualViewport?.addEventListener('resize',sizeGallery)
 window.visualViewport?.addEventListener('scroll',sizeGallery)
-el('chooseMap').onclick=()=>{
+function openGallery(startNow,keyboard){
+  startOnSelect=startNow
+  mapSession++
   show('maps')
+  el('heading').textContent=startNow?'Startziel wählen':labels.maps
+  el('mapHint').textContent=startNow?'Stadt wählen und direkt losfahren.':'Stadt merken und zurück zum Menü.'
   sizeGallery()
+  updateMapView()
   resetMaps()
   const current=choices[stage.index]
   stageList.scrollTop=current.offsetTop-(stageList.clientHeight-current.offsetHeight)/2
+  if(keyboard)current.focus({preventScroll:true})
 }
+el('chooseMap').onclick=event=>openGallery(false,event.detail===0)
+el('start').onclick=event=>openGallery(true,event.detail===0)
 citySearch.oninput=filterCities
 citySearch.onkeydown=event=>{
   if(event.key==='Escape'){
@@ -432,12 +474,20 @@ function hud(){
   flashButton.classList.toggle('ready',run.flashReady)
   flashButton.classList.toggle('fired',run.flash>.15)
   scorePanel.classList.toggle('long',run.score>=10000000n)
+  const illuminated=run.indicator&&run.indicatorPhase<20
+  indicatorInfo.classList.toggle('on',illuminated)
+  indicatorInfo.classList.toggle('active',run.indicator)
+  indicatorButton.classList.toggle('on',illuminated)
+  if(indicatorButton.getAttribute('aria-pressed')!==String(run.indicator)){
+    indicatorButton.setAttribute('aria-pressed',String(run.indicator))
+  }
   const notice=el('notice')
   notice.classList.toggle('alert',run.blocked||run.slow)
-  if(run.blocked)notice.textContent=run.waiting?'Mitte belegt · Bremsen!':'Lichthupe + bremsen!'
+  if(run.blocked)notice.textContent=run.waiting?'Spur belegt · Bremsen!':'Lichthupe + bremsen!'
   else if(run.slow)notice.textContent='Zu langsam  −600 Pkt./s'
   else if(run.slowTicks)notice.textContent='Gas geben · 180 km/h'
-  else if(!run.onLeft)notice.textContent='Nur links gibt’s Punkte'
+  else if(!run.onLeft)notice.textContent=run.flashReady?'Lichthupe frei · Punkte nur links':'Punkte nur links'
+  else if(run.indicator && run.indicatorTarget!=null)notice.textContent='Blinker links · Platz machen!'
   else if(run.tick<270 && run.flashReady && document.body.classList.contains('touch'))notice.textContent='Tippen für Lichthupe'
   else notice.textContent=''
 }
@@ -475,6 +525,7 @@ function animate(now){
   const climate=draw(run,brake,dt)
   if(run.crashed)return finish()
   audio.update(run,brake,!!(held&GAS),climate)
+  audio.setIndicator(run.indicator&&run.indicatorPhase<20)
   pendingFrame=requestAnimationFrame(animate)
 }
 
@@ -483,14 +534,14 @@ function prepare(){
   return loading
 }
 async function start(){
-  if(!['menu','end'].includes(screen)||el('start').disabled)return
+  const origin=screen,session=mapSession
+  if((origin!=='end'&&!(origin==='maps'&&startOnSelect))||el('start').disabled)return
   audio.enable(sound)
   el('start').disabled=true
-  const title=el('start').querySelector('span')
-  title.textContent='Motor startet …'
+  if(origin==='maps')el('mapHint').textContent='Motor startet …'
   try{
     await prepare()
-    if(!['menu','end'].includes(screen))return
+    if(screen!==origin||session!==mapSession)return
     submission++
     seed=crypto.getRandomValues(new Uint32Array(1))[0]
     draw.setStage(stage.start)
@@ -505,13 +556,11 @@ async function start(){
     el('error').textContent='Die 3D-Ansicht konnte nicht starten. Prüfe, ob WebGL 2 und die Hardwarebeschleunigung im Browser verfügbar sind.'
     show('error')
   }finally{
-    title.textContent='Fahrt starten'
     el('start').disabled=false
   }
 }
-el('start').onclick=start
 el('pauseGame').onclick=pause
-const keys={ArrowLeft:LEFT,KeyA:LEFT,ArrowRight:RIGHT,KeyD:RIGHT,ArrowUp:GAS,KeyW:GAS,ArrowDown:BRAKE,KeyS:BRAKE,Space:FLASH}
+const keys={ArrowLeft:LEFT,KeyA:LEFT,ArrowRight:RIGHT,KeyD:RIGHT,ArrowUp:GAS,KeyW:GAS,ArrowDown:BRAKE,KeyS:BRAKE,Space:FLASH,KeyQ:BLINK}
 function press(id,bit){
   if(screen!=='play')return
   if(audio.ctx && audio.ctx.state!=='running')audio.unlock()
@@ -532,9 +581,12 @@ window.addEventListener('keydown',event=>{
   if(screen==='play'&&keys[event.code]){
     event.preventDefault()
     if(!event.repeat)press(event.code,keys[event.code])
-  }else if(event.code==='Enter'&&!event.repeat&&event.target===document.body){
-    if(screen==='paused')resume()
-    else start()
+  }else if(!event.repeat&&event.target===document.body){
+    if(screen==='menu'&&(event.code==='Enter'||event.code==='Space')){
+      event.preventDefault()
+      openGallery(true,true)
+    }else if(event.code==='Enter'&&screen==='paused')resume()
+    else if(event.code==='Enter'&&screen==='end')start()
   }
 })
 window.addEventListener('keyup',event=>controls.delete(event.code))

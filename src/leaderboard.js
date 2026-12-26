@@ -1,12 +1,13 @@
 const API = import.meta.env?.DEV ? 'http://127.0.0.1:8787/scores' : 'https://hpd-rangliste.wardrobedraft-service.workers.dev/scores'
 
-// Each change packs five input bits and a variable-length tick delta.
+// HPD2 adds a sixth input bit for BLINK. The tick delta is still variable-length.
 // Most button releases take one byte. Pauses need no special handling.
 function pack(inputs) {
   let bytes = ''
   let previous = 0
   for (const [tick, mask] of inputs) {
-    let value = (tick - previous) * 32 + mask
+    if (!Number.isInteger(mask) || mask < 0 || mask >= 64) throw new RangeError('Ungültige Eingabemaske.')
+    let value = (tick - previous) * 64 + mask
     while (value >= 128) {
       bytes += String.fromCharCode((value & 127) | 128)
       value = Math.floor(value / 128)
@@ -18,7 +19,7 @@ function pack(inputs) {
 }
 
 export function buildReplay(seed,inputs,state) {
-  return ['HPD1', seed >>> 0, state.tick, state.score, pack(inputs)].join('.')
+  return ['HPD2', seed >>> 0, state.tick, state.score, pack(inputs)].join('.')
 }
 
 let cache, pending

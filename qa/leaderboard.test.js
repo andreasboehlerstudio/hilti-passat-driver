@@ -23,10 +23,17 @@ function run(seed, activeTicks, frequentChanges=false) {
 }
 
 test('replays use the same compact data as the server, including long drives',()=>{
-  assert.equal(run(123,0),'HPD1.123.300.3962.')
+  assert.equal(run(123,0),'HPD2.123.300.3962.')
   const long=run(719,6800,true)
   assert.ok(long.length>6000)
-  assert.match(long,/^HPD1\.719\.\d+\.\d+\.[\w-]+$/)
+  assert.match(long,/^HPD2\.719\.\d+\.\d+\.[\w-]+$/)
+})
+
+test('HPD2 packs six control bits without spilling into the next tick',()=>{
+  const state={tick:300,score:42n}
+  const replay=buildReplay(1,[[0,32],[1,63],[2,0],[128,32]],state)
+  assert.equal(replay,'HPD2.1.300.42.IH9AoD8')
+  for(const mask of [-1,64,1.5])assert.throws(()=>buildReplay(1,[[0,mask]],state),RangeError)
 })
 
 test('anonymous submission follows repeated server cursors, invalidates the board and excludes contact data', async t=>{

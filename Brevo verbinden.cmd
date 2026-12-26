@@ -1,14 +1,11 @@
 @echo off
 cd /d "%~dp0"
-echo HILTI Passat Driver - Newsletter
-echo Vorher die im Newsletter-Studio gewaehlte Adresse in Brevo bestaetigen.
-echo Nach der Verbindung startet der automatische Versand vorgemerkter Bestaetigungen.
-choice /C JN /M "Versand jetzt mit Brevo verbinden"
-if errorlevel 2 exit /b
-echo Zuerst den SMTP-Login aus Brevo eingeben, nicht die Anmeldeadresse.
-call node_modules\.bin\wrangler.cmd secret put BREVO_SMTP_USER --config wrangler.newsletter.jsonc
-if errorlevel 1 goto ende
-echo Jetzt den separaten SMTP-Schluessel eingeben. Kein Konto-Passwort, kein API-Key.
-call node_modules\.bin\wrangler.cmd secret put BREVO_SMTP_KEY --config wrangler.newsletter.jsonc
-:ende
+echo HILTI Passat Driver - Brevo-API-Zugang erneuern
+echo Zum Planen von Ausgaben stattdessen "Newsletter starten.cmd" verwenden.
+echo Dieser Schritt ersetzt den API-Schluessel des Workers hpd-newsletter.
+echo Nur einen eingeschraenkten Brevo-API-Schluessel fuer Transaktions-E-Mails verwenden.
+choice /C JN /M "Neuen Schluessel jetzt hinterlegen"
+if not "%errorlevel%"=="1" exit /b
+call node_modules\.bin\wrangler.cmd secret put BREVO_API_KEY --config wrangler.newsletter.jsonc
+if errorlevel 1 echo Speichern fehlgeschlagen. Bitte die Wrangler-Anmeldung pruefen.
 pause

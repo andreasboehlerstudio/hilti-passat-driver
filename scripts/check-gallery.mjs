@@ -23,7 +23,7 @@ try{
     await page.waitForFunction(()=>Array.from(document.querySelectorAll('.stageShot img')).filter(el=>{
       const r=el.getBoundingClientRect(),box=document.getElementById('stageList').getBoundingClientRect()
       return r.bottom>box.top&&r.top<box.bottom
-    }).every(el=>el.complete&&el.naturalWidth===320))
+    }).every(el=>el.complete&&el.naturalWidth>=320&&el.src.includes("/cities/")))
     const broken=await page.locator('.stage').evaluateAll(cards=>cards.filter(card=>{
       const shot=card.querySelector('.stageShot').getBoundingClientRect()
       const box=card.getBoundingClientRect()
@@ -37,6 +37,11 @@ try{
     if(await page.locator('.stageShot img').count()!==44)throw Error('Missing previews')
     const choose=selector=>mobile?page.locator(selector).tap():page.locator(selector).click()
     if(size[0]===390||size[0]===1280){
+      await choose('#mapView [data-view="road"]')
+      await page.waitForFunction(()=>Array.from(document.querySelectorAll('.stageShot img')).every(el=>el.src.includes('/previews/')))
+      await page.locator('.stage:visible img').first().evaluate(img=>img.decode())
+      await shot('road'+size[0])
+      await choose('#mapView [data-view="city"]')
       const seen=new Set()
       for(const name of ['Berge','Wasser','Stadt','Land']){
         const actual=page.locator('#mapFilters button').filter({hasText:name})
@@ -61,6 +66,8 @@ try{
     if(await page.locator('#menuDestination').textContent()!=='Berlin')throw Error('Destination')
     await shot('selected'+size[0])
   }
+  await page.locator('#chooseMap').click()
+  await page.locator('#mapView [data-view="road"]').click()
   await page.reload()
   await page.locator('#menu').waitFor()
   if(await page.locator('#menuDestination').textContent()!=='Berlin')throw Error('Storage')
@@ -68,13 +75,42 @@ try{
     await page.waitForFunction(()=>document.body.classList.contains('cinema'),null,{timeout:16000})
     await shot('cinema')
   }
-  await page.locator('#start').click()
+  const tap=selector=>mobile?page.locator(selector).tap():page.locator(selector).click()
+  await tap('#start')
+  await page.locator('#stageList').waitFor()
+  if(await page.locator('#hud').isVisible())throw Error('Started before selection')
+  if(await page.locator('#mapView [data-view="road"]').getAttribute('aria-pressed')!=='true')throw Error('View persistence')
+  await tap('#mapView [data-view="city"]')
+  await page.locator('.stage[aria-pressed="true"] img').evaluate(img=>img.decode())
+  await shot('start-gallery')
+  await tap('.stage[aria-pressed="true"]')
   await page.locator('#hud').waitFor()
   console.log(await page.locator('#navigation').textContent())
   if(await page.locator('#destination').textContent()!=='Berlin')throw Error('Missing from game')
-  await page.keyboard.press('ArrowRight')
+  if(mobile)await tap('[data-key="32"]')
+  else await page.keyboard.press('q')
+  await page.waitForFunction(()=>document.querySelector('#indicatorInfo').classList.contains('active'))
   await shot('start')
-  await page.keyboard.press('ArrowLeft')
+  // The headlight pulse can last a single rendered frame in software WebGL.
+  // Subscribe before dispatch so the assertion also sees very short pulses.
+  await page.evaluate(()=>{
+    const lamp=document.getElementById('flashInfo')
+    const watch=new MutationObserver(()=>{
+      if(lamp.classList.contains('on')){
+        document.body.dataset.testFlash='on'
+        watch.disconnect()
+      }
+    })
+    watch.observe(lamp,{attributes:true,attributeFilter:['class']})
+  })
+  if(mobile)await tap('[data-key="16"]')
+  else await page.keyboard.press('Space')
+  await page.waitForFunction(()=>document.body.dataset.testFlash==='on')
+  if(mobile)await tap('[data-key="2"]')
+  else await page.keyboard.press('ArrowRight')
+  await page.waitForFunction(()=>!document.querySelector('#indicatorInfo').classList.contains('active'))
+  if(mobile)await tap('[data-key="1"]')
+  else await page.keyboard.press('ArrowLeft')
   if(mobile){
     await page.setViewportSize({width:390,height:844})
     await page.waitForFunction(()=>document.querySelector('#world').height>document.querySelector('#world').width)

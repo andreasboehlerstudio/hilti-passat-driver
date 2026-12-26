@@ -1,9 +1,11 @@
 // The client and the leaderboard replay exactly one input mask per 60 Hz tick.
-export const LEFT = 1, RIGHT = 2, GAS = 4, BRAKE = 8, FLASH = 16
+export const LEFT = 1, RIGHT = 2, GAS = 4, BRAKE = 8, FLASH = 16, BLINK = 32
 export const HZ = 60
 export const LANE_WIDTH = 3.75
 export const MIN_SCORE_SPEED = 180
 const KMH_PER_METRE_PER_TICK = 3.6 * HZ
+const BLINK_DELAY = Math.round(HZ * 1.4)
+const CHANGE_TICKS = 54
 const SIZES = {
   car: [1.86, 4.6],
   truck: [2.55, 16.4],
@@ -22,6 +24,7 @@ function addCar(s, lane, z, speed, kind = 'car') {
     id: s.nextId++, lane, z, speed, kind, width, length,
     x: lane * LANE_WIDTH, cruise: speed, blink: false,
     reaction: 11 + Math.floor(random(s) * 13), merge: 0,
+    direction: 0, pending: false, change: 0, flashLane: -1,
     flashed: false, tight: false, passed: false,
   }
   s.cars.push(car)
@@ -35,6 +38,7 @@ export function createRun(seed) {
     distance: 0, score: 0n, fraction: 0, combo: 1, offTicks: 0,
     overtakeCount: 0, crashed: false, onLeft: true, slow: false, slowTicks: 0,
     flash: 0, flashTarget: null, flashReady: false, lastGain: 0, gainTick: -600,
+    indicator: false, indicatorPhase: -1, indicatorTarget: null, indicatorTicks: 0, previousSignals: 0,
     cars: [], nextId: 1, nextExotic: 0, lastExotic: null,
     blocked: false, waiting: false, nextPair: 0,
   }
@@ -76,34 +80,101 @@ function drive(s, mask) {
   s.onLeft = s.lane === 0 && s.x < 0.7
 }
 
-function selectTarget(s) {
-  // Give the same response window at motorway and absurd speeds.
-  const target = s.cars.find(c => c.lane === 0 && c.z > 0)
-  const closing = target ? (s.speed - target.speed) / 3.6 : 0
-  const reach = target?.boxed ? 3.3 : 3
-  s.flashReady = !!target && target.z <= Math.max(140, closing * reach + 8)
-  s.flashTarget = s.flashReady ? target.id : null
-  // Stop asking for brake input as soon as the driver can clear our path
-  // safely, even if the player immediately accelerates again.
-  s.waiting = s.cars.some(c => {
-    if (!c.boxed || !c.blink || c.z < 0 || c.x >= 1.8) return false
-    const time = (c.reaction + 27 - c.merge) / HZ
-    const approach = (s.speed - c.speed + 5 * time) * time / 3.6
-    return c.z < approach + 10
-  })
-  s.blocked = s.waiting || (s.flashReady && !!target.boxed)
+// Use the physical lane at the instant of the input, not a lane the
+// player has requested but has yet to reach. Only the nearest car can see it.
+const physicalLane = car => Math.round(car.x / LANE_WIDTH)
+function targetAhead(s) {
+  const lane = physicalLane(s)
+  let target = null
+  for (const car of s.cars) {
+    if (car.z > 0 && physicalLane(car) === lane && (!target || car.z < target.z)) target = car
+  }
+  if (!target || target.blink) return null
+  const closing = (s.speed - target.speed) / 3.6
+  const reach = target.boxed ? 3.3 : 3
+  return target.z <= Math.max(140, closing * reach + 8) ? target : null
 }
 
-function lights(s, mask) {
+// A committed lane change owns both lanes until it has physically finished.
+// Waiting drivers still occupy their original lane and have no reservation.
+function occupies(car, lane) {
+  return car.lane === lane || (car.blink && !car.pending && car.lane - car.direction === lane)
+}
+
+function openGap(s, car, lane, reaction = car.reaction) {
+  const seconds = (reaction + CHANGE_TICKS) / HZ
+  const half = car.length / 2
+  if (physicalLane(s) === lane && Math.abs(car.z) < half + 6) return false
+  for (const other of s.cars) {
+    if (car === other || !occupies(other, lane)) continue
+    const dz = other.z - car.z
+    const gap = Math.abs(dz) - half - other.length / 2
+    const closing = Math.sign(dz) * (car.speed - other.speed) / 3.6
+    if (gap < 6 + Math.max(0, closing * seconds)) return false
+  }
+  return true
+}
+
+function selectTarget(s) {
+  const target = targetAhead(s)
+  s.flashReady = !!target
+  s.flashTarget = target?.id ?? null
+  const lane = physicalLane(s)
+  s.waiting = s.cars.some(car => {
+    if (!car.blink || car.z <= 0 || physicalLane(car) !== lane) return false
+    const time = (Math.max(0, car.reaction - car.merge) + CHANGE_TICKS / 2 - car.change) / HZ
+    const approach = (s.speed - car.speed + 5 * time) * time / 3.6
+    return car.z < approach + (car.pending ? 28 : 10) ||
+      (car.pending && !car.boxed && car.z < Math.max(50, (s.speed - car.speed) / 2))
+  })
+  s.blocked = s.waiting || (!!target && (target.boxed ||
+    (lane === 1 ? !openGap(s, target, 2) && !openGap(s, target, 0) : !openGap(s, target, 1))))
+}
+
+function reserve(s, car) {
+  const next = car.lane + car.direction
+  if (!openGap(s, car, next, Math.max(0, car.reaction - car.merge))) return
+  car.lane = next
+  car.pending = false
+}
+
+function signal(s, car, flash) {
+  const lane = car.lane
+  car.direction = lane === 2 ? -1 : 1
+  if (lane === 1 && openGap(s, car, 0) && (!openGap(s, car, 2) || random(s) < .16)) {
+    car.direction = -1
+  }
+  car.blink = true
+  car.pending = true
+  car.merge = flash ? 0 : car.reaction
+  car.change = 0
+  car.flashed = flash
+  car.flashLane = flash ? lane : -1
+  car.tight = flash && lane === 0 && car.z < (s.speed - car.speed) / 3.6 * 1.45 + 5
+  reserve(s, car)
+}
+
+function lights(s, mask, target) {
+  const pressed = mask & ~s.previousSignals
+  s.previousSignals = mask & (FLASH | BLINK)
   s.flash = Math.max(0, s.flash - 1 / 15)
-  if (!(mask & FLASH)) return
-  s.flash = 1
-  const target = s.cars.find(c => c.id === s.flashTarget)
-  if (!target) return
-  target.blink = true
-  target.lane = 1
-  target.flashed = true
-  target.tight = target.z < (s.speed - target.speed) / 3.6 * 1.45 + 5
+  if (pressed & FLASH) {
+    s.flash = 1
+    if (target) signal(s, target, true)
+  }
+  if (!s.onLeft) s.indicator = false
+  else if (pressed & BLINK) s.indicator = !s.indicator
+  s.indicatorPhase = s.indicator ? (s.indicatorPhase + 1) % 40 : -1
+  if (!s.indicator || !target || target.blink || target.lane !== 0) {
+    s.indicatorTarget = null
+    s.indicatorTicks = 0
+    return
+  }
+  if (s.indicatorTarget !== target.id) {
+    s.indicatorTarget = target.id
+    s.indicatorTicks = 0
+  }
+  if (++s.indicatorTicks >= BLINK_DELAY && openGap(s, target, 1, 0)) signal(s, target, false)
 }
 
 function spawn(s, fast, right) {
@@ -125,39 +196,72 @@ function spawn(s, fast, right) {
   }
   const difficulty = Math.min(1, s.distance / 7500)
   if (s.tick > 15 * HZ && s.distance >= s.nextPair && fast?.lane !== 0) {
-    // A car just ahead in the middle must let the left driver pull clear.
-    // Keep both members in one slot in the longitudinal traffic stream.
-    const z = (fast?.z ?? 350) + 115
+    // The pair is initially side by side. Only the targeted driver
+    // attempts to pull clear, and still has to wait for a real opening.
+    // Don't hide the pair behind a rapidly closing sports car.
+    if (s.cars.some(c => occupies(c, 0) && c.kind !== 'car' && c.z > 130)) return
+    const z = (fast?.z ?? 350) + 190
     const lead = addCar(s, 0, z, 139 + random(s) * 18)
     lead.boxed = true
-    lead.reaction = 180
-    const neighbour = addCar(s, 1, z + 2, lead.speed)
-    neighbour.lead = lead
+    lead.reaction = 184
+    addCar(s, 1, z + 2, lead.speed)
     s.nextPair = s.distance + 1900 + random(s) * 950
     return
   }
   const lane = fast?.lane === 0 && random(s) < 0.68 ? 1 : 0
-  const z = (fast?.z ?? 350) + 93 + random(s) * 52 - difficulty * 28
+  // Leave a response window once the pair has actually cleared the lane.
+  const front = fast?.z ?? 350
+  const behindPair = s.cars.some(c => c.boxed && c.z > front - 25)
+  const z = front + 93 + random(s) * 52 - difficulty * 28 + (behindPair ? 95 : 0)
   addCar(s, lane, z, (lane === 0 ? 136 : 112) + random(s) * 31)
 }
 
-function moveCar(s, car, ahead) {
-  if (car.blink) {
+function moveTraffic(s) {
+  // Process requests serially so two simultaneous arrivals cannot reserve
+  // the same gap. The seeded ordering is identical in a leaderboard replay.
+  for (const car of s.cars) {
+    if (!car.blink) continue
     car.merge++
-    const t = Math.max(0, Math.min(1, (car.merge - car.reaction) / 54))
-    car.x = LANE_WIDTH * smooth(t)
-    if (t === 1) car.blink = false
+    if (car.pending) reserve(s, car)
+    if (car.pending || car.merge <= car.reaction) continue
+    const t = ++car.change / CHANGE_TICKS
+    car.x = LANE_WIDTH * (car.lane - car.direction * (1 - smooth(t)))
+    if (t >= 1) {
+      car.blink = false
+      car.direction = 0
+      car.boxed = false
+    }
   }
-  // Left and middle share a following distance, reserving a merge slot
-  // beside each blocker. The right-hand truck stream moves independently.
-  car.speed = car.cruise
-  if (ahead) {
-    const gap = ahead.z - car.z - (car.length + ahead.length) / 2
-    const spare = Math.max(0, gap - (ahead.boxed ? 65 : 24))
-    car.speed = Math.min(car.cruise, ahead.speed + spare * 2.4)
+
+  // A driver who is still looking for a slot can pull ahead of a side-by-
+  // side neighbour. Follow both lanes during the move, including trucks.
+  const next = [null, null, null]
+  for (let i = s.cars.length - 1; i >= 0; i--) {
+    const car = s.cars[i]
+    car.speed = car.cruise + (car.pending ? 18 : 0)
+    if (car.pending && !car.boxed) {
+      // Match a slower vehicle far enough ahead to tuck in behind it.
+      const lead = next[car.lane + car.direction]
+      if (lead && lead.z - car.z < 35 && lead.z - car.z >= (car.length + lead.length) / 2 + 6) {
+        car.speed = Math.min(car.speed, lead.speed)
+      }
+    }
+    if (car.passed) car.speed = Math.min(car.speed, s.speed)
+    for (let lane = 0; lane < 3; lane++) {
+      if (!occupies(car, lane)) continue
+      const ahead = next[lane]
+      if (ahead) {
+        const gap = ahead.z - car.z - (car.length + ahead.length) / 2
+        car.speed = Math.min(car.speed, ahead.speed + Math.max(0, gap - 12) * 2.4)
+      }
+      next[lane] = car
+    }
   }
-  if (car.passed) car.speed = Math.min(car.speed, s.speed)
-  car.z += (car.speed - s.speed) / KMH_PER_METRE_PER_TICK
+  for (const car of s.cars) car.z += (car.speed - s.speed) / KMH_PER_METRE_PER_TICK
+}
+
+function byDistance(a, b) {
+  return a.z - b.z || a.id - b.id
 }
 
 function score(s, passes) {
@@ -175,7 +279,7 @@ function score(s, passes) {
   s.fraction -= points
   s.score += BigInt(points)
   for (const car of passes) {
-    if (car.flashed) s.combo = Math.min(8, s.combo + 1)
+    if (car.flashed && car.flashLane === 0) s.combo = Math.min(8, s.combo + 1)
     const base = car.kind === 'formula' ? 10000 : car.kind === 'sport' ? 5000 : 500
     s.lastGain = (base + (car.tight ? 2000 : 0)) * s.combo
     s.gainTick = s.tick
@@ -186,25 +290,17 @@ function score(s, passes) {
 export function step(s, mask) {
   if (s.crashed) return s
   s.tick++
+  const target = targetAhead(s)
   drive(s, mask)
-  lights(s, mask)
-  let fast = null, right = null
+  lights(s, mask, target)
+  s.cars.sort(byDistance)
+  moveTraffic(s)
   const passes = []
-  for (let i = s.cars.length - 1; i >= 0; i--) {
-    const car = s.cars[i]
-    if (car.lead) continue
-    moveCar(s, car, car.lane === 2 ? right : fast)
-    if (car.lane === 2) right = car
-    else fast = car
-  }
   let frontFast = null, frontRight = null
   for (const car of s.cars) {
-    if (car.lead) {
-      const { lead } = car
-      car.z = lead.z + 2 - Math.min(18, lead.merge * 0.09)
-      car.speed = lead.speed - (lead.merge > 0 && lead.merge <= 200 ? 19.44 : 0)
-    } else if (car.lane === 2) frontRight = car
-    else frontFast = car
+    if (occupies(car, 2) && (!frontRight || car.z > frontRight.z)) frontRight = car
+    if ((occupies(car, 0) || occupies(car, 1)) && (!frontFast || car.z > frontFast.z)) frontFast = car
+
     const halfLength = (4.92 + car.length) * 0.48
     if (Math.abs(car.z) < halfLength && Math.abs(car.x - s.x) < (1.85 + car.width) * 0.46) {
       s.crashed = true
@@ -217,10 +313,7 @@ export function step(s, mask) {
     }
   }
   score(s, passes)
-  s.cars = s.cars.filter(c => {
-    const { z } = c.lead ?? c
-    return z >= -45 && z <= 600
-  })
+  s.cars = s.cars.filter(c => c.z >= -45 && c.z <= 600)
   spawn(s, frontFast, frontRight)
   selectTarget(s)
   return s

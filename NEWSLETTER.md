@@ -2,11 +2,15 @@
 
 Das Formular im Spiel speichert freiwillige Anmeldungen in einer eigenen Cloudflare-D1-Datenbank in der EU. Die öffentliche Top 30 liegt in einer anderen Datenbank. Die Anmeldungen sind über keine öffentliche Liste abrufbar.
 
-## Einmalig mit Brevo verbinden
+## Versand über Brevo
 
-1. Im vorhandenen Brevo-Konto [die gewünschte Absenderadresse bestätigen](https://help.brevo.com/hc/de/articles/208836149-Erstellen-einer-neuen-Absenderin-bzw-eines-neuen-Absenders-Von-Name-und-Von-E-Mail). Vor dem Versand die Absenderdomain und die zustellbare Antwortadresse prüfen.
-2. Unter „Einstellungen → SMTP & API → SMTP“ den SMTP-Login ablesen und [einen eigenen SMTP-Schlüssel](https://help.brevo.com/hc/de/articles/7959631848850-SMTP-Schl%C3%BCssel-erstellen-und-verwalten) erstellen. Der Login für den Versand kann von der Brevo-Anmeldeadresse abweichen.
-3. Im Spielordner **Brevo verbinden.cmd** starten und nacheinander SMTP-Login und SMTP-Schlüssel eingeben. Wrangler hinterlegt beide Werte als Secrets des Workers hpd-newsletter. Sobald die Verbindung steht, beginnt die Bearbeitung vorgemerkter Bestätigungen.
+Der Worker `hpd-newsletter` versendet über die HTTP-API von Brevo. Die private Liste bleibt in Cloudflare D1. Bestätigungsmails, Begrüßungen und Meldungen ans Studio laufen automatisch. Für einzelne Newsletter-Ausgaben legst du Inhalt und Versandzeitpunkt im lokalen Studio fest. Die SMTP-IP-Beschränkung kann aktiv bleiben.
+
+### Nur bei der Erneuerung des Zugangs
+
+1. In Brevo [die Absenderadresse prüfen](https://help.brevo.com/hc/de/articles/208836149-Erstellen-einer-neuen-Absenderin-bzw-eines-neuen-Absenders-Von-Name-und-Von-E-Mail). In den Einstellungen unter **SMTP & API → API- und MCP-Schlüssel** einen eigenen API-Schlüssel mit eingeschränktem Zugriff erstellen. Nur den Bereich **Transaktions-E-Mails** auf **Alle** setzen. Die [Berechtigungen](https://help.brevo.com/hc/de/articles/40158285046930-%C3%9Cber-Berechtigungen-f%C3%BCr-API-Schl%C3%BCssel) umfassen hier auch die Verwaltung von Vorlagen, Sperrlisten und Protokollen.
+2. Im Spielordner **Brevo verbinden.cmd** starten und den neuen Schlüssel nur in der geschützten Wrangler-Abfrage eingeben. Der Worker speichert ihn als `BREVO_API_KEY`. Die Änderung ist unmittelbar wirksam. Schlüssel gehören weder ins Spiel noch in Git, Chat oder Konfigurationsdateien.
+3. Die Verbindung prüfen, bevor der alte Schlüssel in Brevo deaktiviert wird. Das Ablaufdatum und die Inaktivitätsfrist stehen in Brevo. Für einen [API-Test ohne Zustellung](https://developers.brevo.com/docs/using-sandbox-mode) kann der Sandboxmodus verwendet werden.
 
 ## Eine Ausgabe planen
 

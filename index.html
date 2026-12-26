@@ -21,6 +21,7 @@
     <symbol id="headlight" viewBox="0 0 32 22"><path d="M14 2q-3 9 0 18c11 0 16-3 16-9S25 2 14 2ZM1 3h8M1 8h7M1 13h7M1 18h8"/></symbol>
     <symbol id="pause" viewBox="0 0 24 24"><path stroke-width="4" d="M8 4v16M16 4v16"/></symbol>
     <symbol id="close" viewBox="0 0 24 24"><path d="m5 5 14 14m0-14L5 19"/></symbol>
+    <symbol id="turnSignal" viewBox="0 0 32 22"><path d="M2 11 14 2v5h15v8H14v5Z" fill="currentColor" stroke-width="1.6"/></symbol>
     <symbol id="left" viewBox="0 0 32 32"><path stroke-width="3.6" d="M21 5 10 16l11 11"/></symbol>
     <symbol id="right" viewBox="0 0 32 32"><path stroke-width="3.6" d="m11 5 11 11-11 11"/></symbol>
     <symbol id="pedal" viewBox="0 0 32 24"><rect x="4" y="3" width="24" height="18" rx="4"/><path d="M10 8v8m6-8v8m6-8v8"/></symbol>
@@ -41,7 +42,7 @@
     <img class="studio" src="./studio.svg" alt="Andreas Boehler Studio">
     <div class="menu-main">
       <h1><img src="./hilti.svg" alt="HILTI"><span>Passat</span><span>Driver<i></i></span></h1>
-      <button class="primary" id="start"><span>Fahrt starten</span><svg><use href="#go"/></svg></button>
+      <button class="primary" id="start" aria-haspopup="dialog"><span>Fahrt starten</span><svg><use href="#go"/></svg></button>
       <div class="subnav">
         <button id="ranking"><svg><use href="#cup"/></svg>Rangliste</button>
         <button id="rules"><svg><use href="#keyboard"/></svg>Spielhilfe</button>
@@ -66,6 +67,7 @@
     </div>
     <div id="navigation"><b id="routeNumber">A 5</b><span id="destination">Basel</span><small id="distance">92 km</small><i id="progress"></i></div>
     <div id="notice"></div>
+    <div id="indicatorInfo"><svg viewBox="0 0 32 22"><use href="#turnSignal"/></svg><span><kbd>Q</kbd> Blinker links</span></div>
     <div id="flashInfo"><svg viewBox="0 0 32 22"><use href="#headlight"/></svg><span><kbd>Leertaste</kbd> Lichthupe</span></div>
     <div id="dial"><svg viewBox="0 0 240 240" id="arc"></svg><strong id="speed">204</strong><small>km/h</small></div>
     <div id="touch">
@@ -74,6 +76,7 @@
       <button data-key="8"><svg><use href="#pedal"/></svg>Bremse</button>
       <button data-key="4"><svg><use href="#boost"/></svg>Gas</button>
       <button data-key="16" aria-label="Lichthupe"><svg viewBox="0 0 32 22"><use href="#headlight"/></svg>Licht</button>
+      <button data-key="32" aria-label="Blinker links" aria-pressed="false"><svg viewBox="0 0 32 22"><use href="#turnSignal"/></svg>Blinker</button>
     </div>
   </div>
   <div id="impact"></div>
@@ -82,9 +85,10 @@
       <button id="dismiss" class="icon" aria-label="Schließen"><svg><use href="#close"/></svg></button>
       <h2 id="heading"></h2>
       <div id="maps" hidden>
+        <p id="mapHint"></p>
         <div class="citySearch">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
-          <input type="search" id="findCity" placeholder="Stadt oder Landschaft" aria-label="Stadt oder Landschaft suchen" autocomplete="off" spellcheck="false" enterkeyhint="search">
+          <input type="search" id="findCity" placeholder="Stadt oder Motiv" aria-label="Stadt, Motiv oder Landschaft suchen" autocomplete="off" spellcheck="false" enterkeyhint="search">
           <small id="cityCount" aria-live="polite"></small>
         </div>
         <div class="mapToolbar">
@@ -95,7 +99,13 @@
             <button data-terrain="city" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 21h20M4 21V10h5m0 11V4h7v17m0-12h5v12M12 8h1m-1 4h1m-1 4h1"/></svg>Stadt</button>
             <button data-terrain="forest plain vine south" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 21v-4H2l4-6H4l5-8 5 8h-2l4 6H9m8-11 4 6h-2l3 5h-3v4"/></svg>Land</button>
           </div>
-          <p>Wähle dein erstes Ziel. Die Tour läuft automatisch weiter.</p>
+          <div class="mapMedia">
+            <div id="mapView" role="group" aria-label="Ansicht">
+              <button data-view="city" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8" cy="9" r="1.5"/><path d="m3 17 5-4 3 2 5-6 5 6"/></svg>Stadtbild</button>
+              <button data-view="road" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 3-5 18M16 3l5 18M12 3v3m0 4v3m0 4v4"/></svg>Strecke</button>
+            </div>
+            <a id="mapCredits" href="./cities/credits.html" target="_blank" rel="noopener">Bildquellen<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 18 6M7 6h11v11"/></svg></a>
+          </div>
         </div>
         <div id="stageList" role="group" aria-label="Etappen"></div>
         <div id="noCity" hidden>
@@ -104,21 +114,24 @@
         </div>
       </div>
       <div id="help" hidden>
-        <p>Bleib links und halte mindestens <b>180 km/h</b>. Nur dort sammelst du Punkte. Nach zwei Sekunden unter 180 verlierst du auf jeder Spur 600 Punkte pro Sekunde.</p>
-        <p>Leuchtet das blaue Fernlichtsymbol, kannst du den Vordermann wegblinken. Sein Blinker bestätigt das Manöver. Ist die Mitte belegt, bremse, bis er Platz hat.</p>
+        <p><b>Punkte gibt’s nur links</b> ab 180 km/h. Nach zwei Sekunden unter 180 verlierst du auf jeder Spur 600 Punkte pro Sekunde.</p>
+        <p>Die <b>Lichthupe funktioniert auf allen Spuren</b>. Leuchtet das Fernlichtsymbol blau, kannst du das Auto vor dir wegblinken. Sein Blinker zeigt, wohin es ausweicht. Ist die Spur belegt, bremse, bis Platz ist.</p>
         <div class="keys touch-help">
           <div><span>Spur wechseln</span><b>Wischen oder Pfeile</b></div>
           <div><span>Vollgas / Bremsen</span><b>Taste halten</b></div>
           <div><span>Lichthupe</span><b>Fahrbahn antippen</b></div>
+          <div><span>Blinker links</span><b>Oranger Pfeil</b></div>
           <div><span>Pause</span><b>Oben rechts</b></div>
         </div>
         <div class="keys keyboard-help">
           <div><span>Spur wechseln</span><b>← → &nbsp; / &nbsp; A D</b></div>
           <div><span>Vollgas / Bremsen</span><b>↑ ↓ &nbsp; / &nbsp; W S</b></div>
           <div><span>Lichthupe</span><b>Leertaste</b></div>
+          <div><span>Blinker links</span><b>Q</b></div>
           <div><span>Pause</span><b>Esc</b></div>
         </div>
-        <p>Der Passat beschleunigt von selbst. Jedes erfolgreiche Freiblinken erhöht deinen Multiplikator bis ×8. Eine Kollision beendet die Fahrt.</p><p>Auf der Europatour sind die Etappen verkürzt. Die Schilder zeigen Kartenkilometer, dein Ergebnis zählt die gefahrene Strecke. Unter Grafik kannst du das Wetter auswählen.</p>
+        <p>Lass links den <b>Blinker</b> an. Nach 1,4 Sekunden in Reichweite zieht der Vordermann in eine freie Lücke. Beim Spurwechsel geht dein Blinker aus.</p>
+        <p>Der Passat beschleunigt von selbst. Mit jedem freigeblinkten Überholmanöver auf der linken Spur steigt dein Multiplikator bis ×8. Eine Kollision beendet die Fahrt.</p><p>Wähle nach „Fahrt starten“ dein erstes Ziel. Die Europatour läuft danach automatisch weiter. Die Etappen sind verkürzt. Die Schilder zeigen Kartenkilometer, dein Ergebnis zählt die gefahrene Strecke. Unter Grafik kannst du das Wetter auswählen.</p>
       </div>
       <div id="quality" hidden>
         <button data-quality="auto"><b>Automatisch</b><span>Die Auflösung passt sich beim Fahren an.</span></button>

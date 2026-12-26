@@ -3,10 +3,12 @@ import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
 import { readFileSync } from 'node:fs'
 import worker from '../worker/index.js'
+import { buildReplay } from '../src/leaderboard.js'
+import { createRun, step, BLINK, FLASH, LEFT, RIGHT } from '../src/sim.js'
 
 const origin = 'https://andreasboehlerstudio.github.io'
 const endpoint = 'https://example.workers.dev/scores'
-// Two complete runs from the browser input codec. The second covers paired traffic.
+// Two complete HPD1 runs from the original browser input codec. The second covers paired traffic.
 const short = 'HPD1.123.300.3962.'
 const long = 'HPD1.123.4564.1149309.FCS0cyS0PCS0cyTIEbgEKIQJ9CIktCYk9CsktBAktDwktBsktBAkqBzYBCikC5QxJPQgJLQ8JLQFJPQgJLQbJLQbJLQQJLQQJKgimAQopAqUESS0PCS0BSS0GyS0GySgJg'
 
@@ -70,7 +72,7 @@ test('only the configured page and local dev origin can access the board', async
 test('invalid input, tampering and rate limits cannot alter the board', async t => {
   const { get, post, env } = fixture(t)
   for (const name of ['x', 'a@b.de', 'x'.repeat(19), '<img>']) await post({ name, replay: short }, 400)
-  for (const replay of [short + 'gA', short.replace('3962', '9999'), 'HPD1.1.1.0.']) {
+  for (const replay of [short + 'gA', short.replace('3962', '9999'), 'HPD1.1.1.0.', short.replace('HPD1','HPD3')]) {
     await post({ name: 'Andy', replay }, 400)
   }
   await post({ name: 'Andy', replay: 'x'.repeat(68000) }, 413)
@@ -87,6 +89,7 @@ test('replays restore paired cars and only publish a complete personal best', as
   const again = () => post({ ...data, cursor: result.cursor })
   await post({ ...data, cursor: result.cursor, name: 'Fake' }, 409)
   await post({ ...data, cursor: result.cursor, replay: short }, 409)
+  await post({ ...data, cursor: result.cursor, replay: long.replace('HPD1', 'HPD2') }, 409)
   await Promise.all([again(), again()])
   assert.deepEqual(await get(), [])
   for (let i = 0; result.cursor && i < 30; i++) result = await again()
@@ -94,6 +97,31 @@ test('replays restore paired cars and only publish a complete personal best', as
   assert.deepEqual(await post({ name: 'KÄPTN. A_1', replay: short }), { rank: 1, improved: false })
   assert.deepEqual(await get(), [{ name: data.name, score: '1149309', distance: 8639, speed: 465 }])
   assert.equal(db.prepare('SELECT count(*) AS n FROM replay_checks').get().n, 0)
+})
+
+test('HPD2 resumes a run with a middle-lane flash and active indicator alongside HPD1 scores', async t => {
+  const { post, get, db } = fixture(t)
+  await post({ name: 'Old', replay: short })
+  const inputs = [[0, BLINK], [1, 0], [75, RIGHT], [76, 0], [250, FLASH], [251, 0],
+    [420, LEFT], [421, 0], [455, BLINK], [456, 0]]
+  const run = createRun(123)
+  let index = 0, mask = 0
+  while (!run.crashed && run.tick < 5000) {
+    if (inputs[index]?.[0] === run.tick) mask = inputs[index++][1]
+    step(run, mask)
+  }
+  assert.ok(run.crashed && run.tick > 480)
+  const data = { name: 'New', replay: buildReplay(123, inputs, run) }
+  let result = await post(data)
+  const saved = db.prepare('SELECT progress FROM replay_checks WHERE cursor = ?').get(result.cursor)
+  const checkpoint = JSON.parse(saved.progress).run
+  assert.ok(checkpoint.indicator)
+  assert.ok(checkpoint.cars.some(car => car.flashed && car.flashLane === 1))
+  for (let i = 0; result.cursor && i < 12; i++) result = await post({ ...data, cursor: result.cursor })
+  assert.equal(result.improved, true)
+  const board = await get()
+  assert.equal(board.find(entry => entry.name === 'Old').score, '3962')
+  assert.equal(board.find(entry => entry.name === 'New').score, String(run.score))
 })
 
 test('abandoned replays expire and a full board rejects lower scores', async t => {

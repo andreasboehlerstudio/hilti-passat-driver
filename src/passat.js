@@ -419,6 +419,10 @@ function hatch(add, mat, compact) {
   add(decal(model), panel(.462, .772, .81, .005))
   const lamp = (x, y, offset) => tail(x, y + .021 * (x / .91) ** 6, offset)
   const segments = compact ? 50 : 72
+  // Build the amber optics from the centre out, so one draw range animates the sweep.
+  for (let i = 0; i < 10; i++) {
+    add(mat.indicator, surface(1, 1, (u, v) => lamp(-.484 - i * .045 + .042 * u, .823 + v * .043, .048)))
+  }
   add(black, surface(segments, 3, (u, v) => {
     const x = (u - .5) * 1.837
     const low = .829 - .06 * smoothstep(abs(x), .39, .557)
@@ -662,6 +666,7 @@ export function createPassat(logoTexture, trees, valley, compact = Math.min(glob
       map: glassArtwork(), roughness: .12, metalness: .24, envMapIntensity: .22,
     }),
     logo: new THREE.MeshBasicMaterial({ map: logoTexture, alphaTest: .35, color: 0xe7e7e7, toneMapped: false }),
+    indicator: new THREE.MeshBasicMaterial({ color: 0xffae0a, toneMapped: false, side: THREE.DoubleSide }),
     reflector: unlit(0x9b1321), rear: unlit(0xff1025), led: unlit(0xffada6), stop: unlit(0x630912), front: unlit(0xddefff),
     halo: new THREE.MeshBasicMaterial({
       color: 0xff0818, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
@@ -709,13 +714,15 @@ export function createPassat(logoTexture, trees, valley, compact = Math.min(glob
     mesh.receiveShadow = !material.isMeshBasicMaterial
     group.add(mesh)
   }
-  group.userData.passat = { mat, hubs, travel }
+  group.userData.passat = { mat, hubs, travel, indicator: group.getObjectByName('indicator') }
   updatePassat(group, false, 0, 0)
   return group
 }
 
-export function updatePassat(group, braking, distanceMeters, flashStrength) {
-  const { mat, hubs, travel } = group.userData.passat
+export function updatePassat(group, braking, distanceMeters, flashStrength, phase = -1) {
+  const { mat, hubs, travel, indicator } = group.userData.passat
+  indicator.visible = phase >= 0 && phase < 20
+  if (indicator.visible) indicator.geometry.setDrawRange(0, Math.min(10, phase + 1) * 6)
   travel.value = (distanceMeters % 116) / 116
   const rotation = -(distanceMeters / .343) % (2 * PI)
   for (const hub of hubs) hub.rotation.x = rotation

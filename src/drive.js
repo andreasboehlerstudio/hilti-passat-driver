@@ -6,7 +6,7 @@ import { graphicsProfile } from './device.js'
 import { chaseCamera, steeringAngle } from './chase.js'
 import {makeLens} from './optics.js'
 import { createPassat, updatePassat } from './passat.js'
-import { createTrafficVehicle, signalVehicle } from './traffic.js'
+import { createTrafficVehicle, signalVehicle, trafficReflections } from './traffic.js'
 import { buildRoad, alignment } from './road.js'
 import { landscape } from './landscape.js'
 
@@ -130,9 +130,9 @@ function vehicles(scene, addShadow) {
         visible.set(car.id,obj)
       }
       obj.position.set(car.x+frame.x(car.z),frame.y(car.z),-car.z)
-      const turning=car.blink ? .095*Math.sin(Math.PI*car.x/3.75) : 0
+      const turning=car.blink ? .095*car.direction*Math.sin(Math.PI*Math.abs(car.x/3.75-car.lane)) : 0
       obj.rotation.y=-frame.yaw(car.z)-turning
-      signalVehicle(obj,car.blink&&car.merge%32<19)
+      signalVehicle(obj,car.blink&&car.merge%32<19,car.direction)
     }
     for(const [i,obj] of oncoming.entries()){
       const z= (504 + 31.5*i+28-(run.distance+run.tick*.52)%504)%504-13
@@ -184,6 +184,7 @@ export async function createDrive(canvas,mode='auto') {
   const road=buildRoad(scene,gravel,wood)
   const scenery=landscape(scene,valley,trees,grove,profile)
   const props=createRouteProps(scene,profile)
+  const reflectTraffic=trafficReflections(trees,valley)
   const cars=vehicles(scene,addShadow)
   let stageStart=0
   let quality=1, steady=0
@@ -226,10 +227,11 @@ export async function createDrive(canvas,mode='auto') {
     const sky=weather(run,camera,climate,shot,canvas.height,frame.distance)
     const overcast=sky.cloud
     road(frame,run)
+    reflectTraffic(frame.distance)
     cars(frame,run)
     player.position.x=run.x
     player.rotation.y=shot?0:steeringAngle(run)
-    updatePassat(player,brake,run.distance,run.flash)
+    updatePassat(player,brake,run.distance,run.flash,run.indicatorPhase)
     light.position.set(run.x,.72,-2)
     light.target.position.set(run.x,.52,-50)
     light.intensity=run.flash*1200

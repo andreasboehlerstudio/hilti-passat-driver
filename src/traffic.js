@@ -9,6 +9,42 @@ const distanceModels = new Map();
 const distanceFinish = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.39, metalness: 0.22 });
 const trim = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.68, metalness: 0.14 });
 const glass = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.11, metalness: 0.32, envMapIntensity: 1.52 });
+// The glass and chrome share a batch. Only cool tinted panes reflect the
+// moving tree line. Model translation keeps it aligned as cars pass us.
+export function trafficReflections(trees, valley) {
+  const phase = { value: 0 };
+  glass.onBeforeCompile = shader => {
+    shader.uniforms.treeRow = { value: trees };
+    shader.uniforms.horizon = { value: valley };
+    shader.uniforms.roadPhase = phase;
+    shader.vertexShader = 'varying vec4 pane;\n' + shader.vertexShader.replace(
+      '#include <begin_vertex>', '#include <begin_vertex>\npane = vec4(position, modelMatrix[3].z);');
+    shader.fragmentShader = `
+      varying vec4 pane;
+      uniform sampler2D treeRow, horizon;
+      uniform float roadPhase;
+    ` + shader.fragmentShader.replace('#include <opaque_fragment>', `
+      if (pane.y > .77 && vColor.b > vColor.r * 1.6 && vColor.b < .115) {
+        vec3 ray = inverseTransformDirection(reflect(-normalize(vViewPosition), normal), viewMatrix);
+        float side = smoothstep(.47, .77, abs(pane.x));
+        float angle = dot(ray.xz, vec2(.11, .13));
+        float u = fract(roadPhase - pane.w / 116. + angle + pane.x * .27 - pane.z * .177);
+        float h = clamp((pane.y - .87) * .9 + .18 * ray.y + .22, .04, .98);
+        vec3 trees = texture2D(treeRow, vec2(u, h), .72).rgb;
+        vec3 sky = texture2D(horizon, vec2(.48 + .39 * ray.x, .44 + .34 * ray.y), 1.).rgb;
+        float sun = 1.;
+        #if NUM_DIR_LIGHTS > 0
+          sun = clamp(.28 * directionalLights[0].color.r, .11, 1.);
+        #endif
+        vec3 reflection = mix(sky, .35 * trees + vec3(.014,.019,.02),
+          (1. - smoothstep(.13, .59, trees.b)) * (.56 + .4 * side));
+        outgoingLight = outgoingLight * .79 + reflection * vec3(.105,.142,.176) * (.21 + .79 * sun);
+      }
+    ` + '\n#include <opaque_fragment>');
+  };
+  return distance => { phase.value = distance % 116 / 116; };
+}
+
 const lamps = new THREE.MeshBasicMaterial({
   vertexColors: true, toneMapped: false, transparent: true, depthWrite: false,
 });
@@ -54,7 +90,7 @@ class Batch {
   }
 
   oval(color, x, y, z, rx, ry, rz) {
-    this.add(new THREE.SphereGeometry(1, 10, 6).scale(rx, ry, rz).translate(x, y, z), color);
+    this.add(new THREE.SphereGeometry(1, 10, 5).scale(rx, ry, rz).translate(x, y, z), color);
   }
 
   rod(color, from, to, radius, segments = 5) {
@@ -70,7 +106,7 @@ class Batch {
   // Extra vertices along shoulders keep clearcoat highlights smooth, while
   // separate caps keep the front and back faces flat.
   hull(color, stations, reduced = false) {
-    const rings = stations.map(([z, w, low, high, top = w * 0.89]) => {
+    const rings = stations.map(([z, w, low, high, top = w * 0.89, arch = 0]) => {
       const height = high - low;
       const shoulder = Math.min(w * 0.992, top + 0.048);
       const right = [
@@ -80,6 +116,18 @@ class Batch {
         [shoulder, high - height * 0.095, z], [top, high - height * 0.025, z],
         [top * 0.6, high - height * 0.004, z],
       ];
+      // Pull only the lower panels up around the tyre, leaving the shoulder
+      // and the upper reflection line continuous through the wheel opening.
+      if (arch) {
+        const rise = Math.min(arch, high - 0.042);
+        const outer = w + 0.012;
+        for (let k = 0; k < 6; k++) {
+          const y = Math.max(right[k][1], rise + (high - rise) * [0, .05, .14, .26, .49, .63][k]);
+          right[k] = [outer - [0.09, 0.008, 0, 0.006, 0.011, 0.016][k], y, z];
+        }
+        right[6][1] = Math.max(right[6][1], rise + (high - rise) * 0.75);
+        right[7][1] = Math.max(right[7][1], rise + (high - rise) * 0.87);
+      }
       const profile = reduced ? [right[0], right[4], right[7]] : right;
       return [...profile.map(([x, y]) => [-x, y, z]), ...profile.reverse()];
     });
@@ -130,7 +178,67 @@ class Batch {
   }
 }
 
-function wheelPair({ matte, shiny }, z, outside, radius, width, open = false) {
+// Cut both wheel wells directly into the body stations. The thin folded lip
+// joins the painted face to a dark inner liner, in the same three batches.
+function fenders({ paint, matte }, stations, front, rear, cladding = false) {
+  let shell = stations.map(([z, w, y, h, cap = w * 0.89]) => [z, w, y, h, cap]);
+  for (const [center, radius] of [[-1.406, front], [1.408, rear]]) {
+    const opening = radius + (cladding ? 0.048 : 0.029);
+    const section = z => {
+      const i = shell.findIndex(s => s[0] >= z);
+      const a = shell[i - 1], b = shell[i];
+      return b.slice(0, 5).map((value, k) => THREE.MathUtils.lerp(a[k], value, (z - a[0]) / (b[0] - a[0])));
+    };
+    const contour = [];
+    for (let i = 0; i <= 12; i++) {
+      const a = (i / 12 - 0.5) * Math.PI;
+      const station = section(center + opening * Math.sin(a));
+      station.push(radius + opening * Math.cos(a));
+      contour.push(station);
+    }
+    const span = opening + 0.025;
+    contour.unshift(section(center - span));
+    contour.push(section(center + span));
+    shell = shell.filter(s => Math.abs(s[0] - center) > span).concat(contour).sort((a, b) => a[0] - b[0]);
+    for (const side of sides) {
+      let last;
+      for (const [z, w, low, , , cut] of contour) {
+        const y = cut ?? low;
+        const dz = THREE.MathUtils.clamp((z - center) / opening, -1, 1);
+        const lip = cladding ? 0.039 : 0.018;
+        const row = [[side * (w - 0.14), y - 0.008, z], [side * (w + 0.014), y - 0.008, z],
+          [side * (w + 0.017), y + lip * Math.max(0, (y - radius) / opening), z + dz * lip]];
+        if (last) {
+          matte.quad(black, last[0], last[1], row[1], row[0], side < 0);
+          (cladding ? matte : paint).quad(cladding ? 0x292c30 : 0xd4d8de,
+            last[1], last[2], row[2], row[1], side < 0);
+        }
+        last = row;
+      }
+    }
+  }
+  paint.hull(white, shell);
+
+  // Follow the same section contours for the door gaps and sill facets.
+  const sport = rear > 0.34 && !cladding && stations[3][1] > 0.96;
+  for (const z of sport ? [-0.91, 0.53] : [-0.924, 0.183, 0.932]) {
+    const at = shell.findIndex(s => s[0] >= z);
+    const a = shell[at - 1], b = shell[at];
+    const blend = (z - a[0]) / (b[0] - a[0]);
+    const [, w, low, high, top] = b.map((val, k) => THREE.MathUtils.lerp(a[k], val, blend));
+    const steps = [[w * 0.99, 0.205], [w * 0.984, 0.329], [w, 0.722], [w * 0.994, 0.762],
+      [Math.min(w * 0.992, top + 0.048), 0.905], [top, 0.975]];
+    for (const side of sides) {
+      const row = steps.map(([x, v]) => [side * (x + 0.003), low + (high - low) * v, z - 0.045 * (1 - v)]);
+      const edge = ([x, y, d]) => [x, y, d + 0.007];
+      for (let k = 1; k < row.length; k++) {
+        matte.quad(0x282c33, row[k - 1], row[k], edge(row[k]), edge(row[k - 1]), side < 0);
+      }
+    }
+  }
+}
+
+function wheelPair({ matte, shiny, style }, z, outside, radius, width, open = false) {
   for (const side of sides) {
     // Rounded shoulders and a pair of bright annular highlights suggest wheels
     // spinning at speed without requiring separate wheel transforms.
@@ -144,23 +252,65 @@ function wheelPair({ matte, shiny }, z, outside, radius, width, open = false) {
       shiny.add(new THREE.RingGeometry(radius * inner, radius * outer, 20)
         .rotateY(side * Math.PI / 2).translate(side * (outside + depth), radius, z), tint);
     }
-    band(0, 0.665, 0.003, open ? 0x292c33 : 0x535961);
-    band(0.61, 0.666, 0.006, open ? 0x65696c : silver);
-    band(0, 0.16, 0.015, open ? 0xd8dbe2 : 0x999faa);
+    const truck = radius > 0.45;
+    const sport = style === 'sport';
+    const steel = style === 'van' || truck;
+    const rim = steel ? 0.595 : sport ? 0.77 : style === 'suv' ? 0.7 : open ? 0.75 : 0.665;
+    band(0, rim, 0.003, open ? 0x292c33 : 0x23272b);
+    band(rim - 0.045, rim, 0.006, open ? 0x65696c : silver);
+    band(0, 0.17, 0.016, open ? 0xd8dbe2 : 0x999faa);
     if (open) band(0.794, 0.839, 0.004, 0xffc539);
-    if (!open) {
+    else if (steel) {
+      band(0.175, rim - 0.065, 0.009, 0x879099);
+      band(0, 0.19, 0.017, charcoal);
       for (let i = 0; i < 10; i++) {
         const a = i * Math.PI / 5;
-        const point = (r, angle) => [side * (outside + 0.01),
-          radius + radius * r * Math.cos(angle), z + radius * r * Math.sin(angle)];
-        shiny.quad(0xafb5bd, point(0.12, a), point(0.61, a + 0.08),
-          point(0.61, a + 0.28), point(0.12, a + 0.49), side < 0);
+        shiny.add(new THREE.CircleGeometry(radius * 0.083, 6)
+          .rotateY(side * Math.PI / 2)
+          .translate(side * (outside + 0.012), radius + Math.cos(a) * radius * 0.41,
+            z + Math.sin(a) * radius * 0.41), black);
+      }
+    }
+    else {
+      // Machined split spokes with a darker bevel and a recessed brake rotor.
+      band(0.24, rim - 0.15, 0.004, sport ? 0x44484c : 0x64666a);
+      if (sport) matte.box(0xd22216, side * (outside + 0.006), radius, z + 0.157, 0.006, 0.149, 0.052);
+      const point = (r, a, depth) => [side * (outside + depth),
+        radius + radius * r * Math.cos(a), z + radius * r * Math.sin(a)];
+      const count = sport ? 7 : style === 'suv' ? 6 : 5;
+      const single = style === 'car' || style === 'suv';
+      for (let i = 0; i < count; i++) {
+        const a = i * Math.PI * 2 / count;
+        const root = point(0.13, a - 0.29, 0.015);
+        const elbow = point(0.37, a + 0.12, 0.021);
+        shiny.quad(0x9ca5af, root, point(0.36, a - 0.13, 0.021), elbow,
+          point(0.13, a + 0.29, 0.015), side < 0);
+        if (single) {
+          const offset = style === 'suv' ? 0.08 : -0.02;
+          shiny.quad(0xdde1e7, point(0.33, a - 0.14, 0.02),
+            point(rim, a + offset - 0.085, 0.008), point(rim, a + offset + 0.139, 0.008),
+            point(0.33, a + 0.124, 0.02), side < 0);
+          shiny.quad(0x505357, point(0.33, a + 0.121, 0.02),
+            point(rim, a + offset + 0.135, 0.008), point(rim, a + offset + 0.19, 0.006),
+            point(0.33, a + 0.23, 0.008), side < 0);
+        } else for (const sign of sides) {
+          const left = point(0.31, a - 0.11, 0.019);
+          const right = point(0.31, a + 0.12, 0.019);
+          const b = a + sign * (sport ? 0.155 : 0.23);
+          const p = point(rim - 0.02, b - 0.055, 0.008);
+          const q = point(rim - 0.02, b + 0.056, 0.008);
+          shiny.quad(sport ? 0x7d848d : sign > 0 ? 0xe7ebef : 0xb4bdc7, left, p, q, right, side < 0);
+          shiny.quad(0x53585e, right, q, point(rim - 0.025, b + 0.104, 0.005),
+            point(0.31, a + 0.19, 0.008), side < 0);
+        }
+        shiny.quad(0x24282d, point(0.10, a - 0.16, 0.018), point(0.145, a - 0.16, 0.018),
+          point(0.145, a + 0.16, 0.018), point(0.10, a + 0.16, 0.018), side < 0);
       }
     }
   }
 }
 
-function plate({ matte }, y, z) {
+function plate({ matte, style }, y, z) {
   const facing = Math.sign(z);
   matte.box(black, 0, y, z, 0.55, 0.135, 0.025);
   function stamp(color, x, dy, width, height, offset) {
@@ -173,8 +323,16 @@ function plate({ matte }, y, z) {
   }
   stamp(0xf8f8ef, 0, 0, 0.52, 0.115, 0.016);
   stamp(0x0d489f, -0.237, 0, 0.044, 0.115, 0.02);
-  // Simplified stamped glyphs remain distinct at typical passing distances.
-  for (const [i, bars] of [0x71, 0x73, 0, 0x76, 0x38, 0x7f, 0x07, 0x6d].entries()) {
+  // National seal, registration stamp and per-model raised plate lettering.
+  stamp(white, -0.237, -0.022, 0.013, 0.017, 0.021);
+  stamp(0xe9c243, -0.237, 0.021, 0.016, 0.011, 0.021);
+  stamp(0xd19d3a, -0.064, 0.021, 0.025, 0.024, 0.021);
+  stamp(0x515359, -0.064, -0.014, 0.029, 0.028, 0.021);
+  stamp(0xdbe1df, -0.064, -0.014, 0.017, 0.017, 0.022);
+  const digits = [0x3f, 0x06, 0x5b, 0x4f, 0x66, 0x6d, 0x7d, 0x07, 0x7f, 0x6f];
+  const serial = { wagon: 728, suv: 346, van: 482, truck: 619, sport: 916 }[style] || 875;
+  const code = [0x71, 0x73, 0, 0x76, 0x38, ...String(serial).split('').map(n => digits[n])];
+  for (const [i, bars] of code.entries()) {
     const x = (i - 3.5) * 0.054 + 0.018;
     for (let bit = 0; bit < 7; bit++) {
       if (!(bars & (1 << bit))) continue;
@@ -259,6 +417,75 @@ function rearSignal({ indicator }, x, y, z) {
   }
 }
 
+// Bowed rear glazing, ceramic surround and heating wires. Small accents
+// stay in the shared close-range batches and use the exact roof rake.
+function rearScreen({ matte, shiny }, roofZ, roofY, baseZ, baseY, wiper) {
+  function surface(u, t, offset = 0) {
+    const bow = (1 - u * u) * 0.016 + offset;
+    return [u * (0.607 + t * 0.078), roofY + (baseY - roofY) * t + bow,
+      roofZ + (baseZ - roofZ) * t + bow];
+  }
+  function strip(batch, color, a, b, offset, width) {
+    for (let k = -2; k < 2; k++) {
+      const u = k * width / 2, v = (k + 1) * width / 2;
+      batch.quad(color, surface(u, b, offset), surface(v, b, offset),
+        surface(v, a, offset), surface(u, a, offset));
+    }
+  }
+  strip(matte, black, 0, 1, 0, 1.024);
+  strip(shiny, 0x182732, 0.04, 0.961, 0.004, 0.985);
+  for (let i = 1; i < 10; i++) strip(matte, 0x5c5350, i / 10, i / 10 + 0.006, 0.006, 0.957);
+  if (wiper) {
+    matte.rod(black, surface(0, 0.948, 0.017), surface(0.52, 0.829, 0.017), 0.013);
+    matte.rod(black, surface(0.145, 0.834, 0.022), surface(0.85, 0.834, 0.022), 0.012);
+  }
+}
+
+// A stepped press around the registration plate and a narrow liftgate seam.
+function hatch({ matte, shiny, paint }, z, center, top, half, sport) {
+  const lip = center + 0.084;
+  for (const side of sides) {
+    const point = (x, y, d) => [side * x, y, z + d];
+    if (!sport) {
+      paint.quad(0x9ca1aa, point(0.283, center - 0.075, 0.004), point(0.355, center - 0.095, 0.01),
+        point(0.393, lip, 0.016), point(0.283, lip, 0.005), side < 0);
+      matte.rod(0x292c30, point(half, top, 0.004), point(half - 0.041, center - 0.082, 0.004), 0.005, 4);
+      matte.rod(0x292c30, point(half - 0.041, center - 0.082, 0.004), point(0.509, center - 0.107, 0.004), 0.005, 4);
+      matte.box(0x292c30, side * 0.255, center - 0.107, z + 0.004, 0.515, 0.008, 0.009);
+      shiny.box(0xd5d7d9, side * 0.18, lip, z + 0.022, 0.065, 0.012, 0.021);
+    }
+    for (const x of [0.273, 0.536]) {
+      matte.box(0x33373b, side * x, center - 0.15, z + 0.007, 0.019, 0.019, 0.013);
+    }
+  }
+}
+
+// Taper the rear lens into the quarter panel. Each body shape has a distinct
+// light signature visible from a distance, and stepped optics at close range.
+function tailGuide({ shiny, lights }, side, width, y, z, wagon, sport) {
+  const p = (x, h, d) => [x * width * side, y + h, z + d];
+  function band(batch, color, x1, x2, lower, upper, rise, d, wrap = 0) {
+    batch.quad(color, p(x1, lower, d), p(x2, lower + rise, d - wrap),
+      p(x2, upper + rise, d - wrap), p(x1, upper, d), side < 0);
+  }
+  const pitch = wagon ? -0.024 : 0.031;
+  const tip = sport ? 0.89 : 0.891;
+  const inner = wagon ? 0.26 : sport ? 0.4 : 0.335;
+  band(shiny, 0x3f0714, inner - 0.035, tip, -0.067, 0.071, pitch, 0.02);
+  band(shiny, 0x591021, tip, 0.994, -0.067 + pitch, 0.071 + pitch, 0.017, 0.02, 0.134);
+  band(lights, 0xff293a, inner, tip, 0.025, 0.051, pitch, 0.027);
+  band(lights, 0xff9b86, inner, tip, 0.036, 0.043, pitch, 0.031);
+  band(lights, 0xec1026, tip, 0.999, 0.024 + pitch, 0.052 + pitch, 0.017, 0.027, 0.132);
+  for (let j = 0; j < (sport ? 5 : 3); j++) {
+    const x = tip - 0.08 - j * (sport ? 0.075 : 0.101);
+    const h = pitch * (x - inner) / (tip - inner);
+    const skew = wagon ? 0 : 0.024;
+    lights.quad(0xf40c20, p(x, h - 0.052, 0.029), p(x + 0.047, h - 0.052, 0.029),
+      p(x + 0.047 + skew, h + 0.013, 0.029), p(x + skew, h + 0.013, 0.029), side < 0);
+  }
+  if (!sport) band(lights, 0xff3445, inner + 0.052, tip, -0.053, -0.038, pitch, 0.028);
+}
+
 function roadCar(parts, sport, wagon) {
   const { paint, matte, shiny, lights } = parts;
   const w = sport ? 1 : 0.93;
@@ -270,7 +497,7 @@ function roadCar(parts, sport, wagon) {
   const glassEnd = wagon ? 2.09 : sport ? 1.48 : 1.811;
   const roofWidth = sport ? 0.584 : 0.676;
 
-  paint.hull(white, [
+  fenders(parts, [
     [-l, w * 0.79, sill + 0.095, belt - (sport ? 0.295 : 0.23)],
     [-l + 0.12, w * 0.935, sill + 0.03, belt - (sport ? 0.255 : 0.185)],
     [-l + 0.38, w * 0.99, sill, belt - (sport ? 0.183 : 0.114)],
@@ -282,7 +509,7 @@ function roadCar(parts, sport, wagon) {
     [l - 0.11, w * 0.95, sill + 0.047, belt + 0.04],
     [l - 0.025, w * 0.902, sill + 0.071, belt + 0.018],
     [l, w * 0.86, sill + 0.095, belt - 0.036],
-  ]);
+  ], 0.336, 0.345);
   // Greenhouse and roof lid follow the same shoulder line.
   shiny.hull(windowTint, [
     [sport ? -1.392 : -1.23, w * 0.83, belt - 0.08, belt - 0.005],
@@ -324,7 +551,13 @@ function roadCar(parts, sport, wagon) {
   for (const side of sides) {
     const x = side * w;
     paint.rod(white, [x * 0.896, belt - 0.024, -1.087], [side * roofWidth, roof - 0.063, -0.326], 0.042);
-    paint.rod(white, [x * 0.81, belt + (sport ? 0.081 : 0.011), glassEnd], [side * roofWidth, roof - 0.071, roofEnd], 0.076, 7);
+    paint.rod(white, [x * 0.81, belt + (sport ? 0.081 : 0.043), glassEnd], [side * roofWidth, roof - 0.068, roofEnd], 0.061, 8);
+    if (!sport) {
+      matte.rod(black, [side * 0.815, belt + 0.031, wagon ? 1.15 : 0.994],
+        [side * 0.79, roof - 0.11, wagon ? 1.035 : 0.801], wagon ? 0.026 : 0.016);
+      shiny.rod(silver, [x * 0.87, belt + 0.022, -1.085], [side * 0.748, roof - 0.051, -0.304], 0.011);
+      shiny.rod(silver, [side * 0.748, roof - 0.051, -0.304], [side * 0.739, roof - 0.063, roofEnd], 0.01);
+    }
     matte.rod(black, [side * (roofWidth + 0.14), belt, 0.19], [side * (roofWidth + 0.125), roof - 0.1, 0.19], 0.039);
     shiny.rod(silver, [x * 0.905, belt - 0.02, -1.01], [x * 0.89, belt + 0.037, glassEnd - 0.12], 0.011);
     matte.rod(black, [x * 0.87, belt, -0.90], [x * 1.089, belt + 0.087, -0.945], 0.025);
@@ -350,21 +583,14 @@ function roadCar(parts, sport, wagon) {
       lights.box(0xe82921, x * 0.724, 0.48, l + 0.005, 0.183, 0.019, 0.011);
       if (wagon) shiny.rod(silver, [x * 0.627, roof + 0.022, -0.17], [x * 0.623, roof + 0.016, 1.575], 0.022);
     }
-    for (const [z, r] of [[-1.406, 0.336], [1.408, 0.345]]) {
-      const arch = new THREE.RingGeometry(r + 0.002, r + 0.031, 14, 1, -0.354, Math.PI + 0.708)
-        .rotateY(side * Math.PI / 2).translate(side * (w + 0.012), r, z);
-      matte.add(arch, charcoal);
-    }
-    // Wrapped lamp housings, bright light guides and recessed exhausts.
-    shiny.oval(0x670e19, x * 0.664, belt - 0.159, l - 0.034, 0.274, 0.082, 0.061);
-    lights.box(red, x * 0.664, belt - 0.139, l + 0.028, 0.428, 0.035, 0.015);
-    lights.box(0xf90c23, x * 0.714, belt - 0.184, l + 0.025, 0.295, 0.017, 0.015);
-    lights.box(0xff937e, x * 0.824, belt - 0.154, l + 0.032, 0.032, 0.045, 0.01);
+    tailGuide(parts, side, w, belt - 0.158, l, wagon, sport);
     if (!sport) {
       shiny.oval(silver, x * 0.636, sill + 0.12, l + 0.014, 0.119, 0.054, 0.021);
       matte.oval(black, x * 0.636, sill + 0.12, l + 0.028, 0.098, 0.041, 0.017);
     }
   }
+  if (!sport) rearScreen(parts, roofEnd + 0.025, roof - 0.045, glassEnd, belt + 0.06, wagon);
+  hatch(parts, l, belt - 0.38, belt - 0.035, 0.675, sport);
   plate(parts, belt - 0.38, l + (sport ? 0.027 : 0.011));
   rearSignal(parts, w * 0.695, belt - 0.16, l + 0.052);
   wheelPair(parts, -1.406, w + 0.017, 0.336, 0.232);
@@ -423,12 +649,17 @@ function curtainSide({ matte, shiny, paint, lights }, side) {
 function tallBody({ paint, matte, shiny }, van, color, reduced) {
   const hood = van ? 0.929 : 0.993;
   const belt = van ? 1.071 : 1.117;
-  paint.hull(color, [
+  const base = [
     [-2.30, 0.78, 0.298, hood - 0.055], [-2.186, 0.898, 0.244, hood],
     [-1.479, 0.93, 0.223, belt - 0.047], [-0.672, 0.911, 0.228, belt],
     [1.435, 0.93, 0.225, belt + 0.037], [2.149, 0.915, 0.259, belt + 0.044],
     [2.294, 0.848, 0.312, belt + 0.007],
-  ], reduced);
+  ];
+  if (reduced) paint.hull(color, base, true);
+  else {
+    const radius = van ? 0.341 : 0.394;
+    fenders({ paint, matte }, base, radius, radius, true);
+  }
   if (van) {
     shiny.hull(windowTint, [
       [-1.582, 0.808, 0.979, 1.031], [-1.418, 0.882, 1.02, 1.188],
@@ -482,23 +713,25 @@ function tallCar(parts, van) {
     for (const y of [0.624, 0.701, 0.779]) shiny.box(0x989da1, 0, y, -2.322, 1.129, 0.018, 0.012);
     lights.box(red, 0, 1.852, 2.272, 0.351, 0.037, 0.022);
     matte.box(black, -0.116, 1.01, 2.301, 0.218, 0.049, 0.033);
+    for (const [x, width] of [[-0.296, 0.758], [0.426, 0.493]]) {
+      matte.box(0x333943, x, 1.445, 2.277, width, 0.568, 0.012);
+      shiny.box(0x1b2b35, x, 1.445, 2.285, width - 0.044, 0.533, 0.011);
+      matte.box(0x272d33, x, 1.197, 2.299, width * 0.71, 0.024, 0.016);
+      lights.box(0x9c2121, x, 0.38, 2.315, 0.192, 0.032, 0.009);
+    }
     for (const x of [-0.726, 0.726]) matte.box(charcoal, x, 1.151, 2.295, 0.016, 1.338, 0.016);
   } else {
     for (let i = -6; i <= 6; i++) shiny.box(0x737982, 0.073 * i, 0.711, -2.324, 0.019, 0.344, 0.011);
     shiny.box(silver, 0, 0.889, -2.327, 1.026, 0.024, 0.026);
     shiny.oval(silver, 0, 1.011, 2.316, 0.061, 0.049, 0.015);
     matte.box(black, 0, 0.867, 2.301, 0.588, 0.038, 0.031);
-    matte.rod(black, [-0.216, 1.185, 2.195], [0.371, 1.208, 2.157], 0.016);
+    rearScreen(parts, 1.693, 1.596, 2.192, 1.163, true);
+    hatch(parts, 2.295, plateHeight, 1.114, 0.712, false);
+    matte.box(black, 0, 1.604, 1.745, 1.368, 0.042, 0.211, 0.082);
     lights.box(red, 0, 1.629, 1.778, 0.411, 0.025, 0.018);
   }
   shiny.oval(silver, 0, 0.724, -2.343, 0.067, 0.065, 0.017);
   for (const side of sides) {
-    const outer = side * 0.938;
-    for (const z of [-1.406, 1.408]) {
-      matte.add(new THREE.RingGeometry(radius + 0.003, radius + (van ? 0.029 : 0.059),
-        15, 1, -0.277, Math.PI + 0.554).rotateY(side * Math.PI / 2)
-        .translate(outer, radius, z), 0x24282d);
-    }
     const screenBase = van ? -1.517 : -1.157;
     const mirrorZ = screenBase + 0.218;
     paint.rod(white, [side * 0.826, belt - 0.035, screenBase],
@@ -543,7 +776,12 @@ function tallCar(parts, van) {
       shiny.rod(silver, [side * 0.653, 1.737, -0.177], [side * 0.651, 1.718, 1.428], 0.021);
       paint.rod(white, [side * 0.747, 1.632, 1.482], [side * 0.805, 1.131, 2.115], 0.093);
       shiny.box(0x48111f, side * 0.777, 0.925, 2.297, 0.109, 0.308, 0.054);
-      lights.box(red, side * 0.573, 1.034, 2.319, 0.471, 0.034, 0.013);
+      for (let j = 0; j < 4; j++) {
+        const x = 0.35 + j * 0.106;
+        lights.quad(0xff1a29, [side * x, 0.982, 2.326], [side * (x + 0.072), 0.982, 2.326],
+          [side * (x + 0.097), 1.011, 2.326], [side * (x + 0.025), 1.011, 2.326], side < 0);
+      }
+      lights.box(red, side * 0.573, 1.034, 2.319, 0.471, 0.026, 0.013);
       lights.box(red, side * 0.791, 0.941, 2.329, 0.034, 0.222, 0.013);
       lights.box(0xff7954, side * 0.753, 0.964, 2.329, 0.014, 0.129, 0.013);
       lights.box(red, side * 0.702, 0.494, 2.303, 0.198, 0.025, 0.013);
@@ -632,7 +870,14 @@ function semi(parts) {
     matte.box(0xffb628, side * 0.632, 1.671, 8.17, 0.384, 0.091, 0.01);
     lights.box(red, side * 1.162, 3.943, 8.164, 0.106, 0.049, 0.023);
     matte.box(black, side * 0.958, 0.809, 8.123, 0.565, 0.243, 0.128);
-    lights.box(red, side * 0.966, 0.816, 8.192, 0.401, 0.092, 0.018);
+    for (let i = 0; i < 5; i++) {
+      const x = side * (0.765 + 0.085 * i);
+      lights.quad(red, [x, 0.763, 8.198], [x + side * 0.069, 0.763, 8.198],
+        [x + side * 0.069, 0.864, 8.198], [x, 0.864, 8.198], side < 0);
+    }
+    for (const h of [1.907, 3.381]) {
+      matte.box(0xb9c2ca, side * 0.618, h, 8.158, 1.141, 0.014, 0.008);
+    }
     lights.box(0xffc898, side * 0.805, 0.816, 8.2, 0.051, 0.092, 0.018);
   }
   for (const z of [-6.963, -3.584, 4.197, 5.406, 6.615]) wheelPair(parts, z, 1.234, 0.498, 0.403);
@@ -713,7 +958,7 @@ function formula(parts) {
 
 function buildModel(style) {
   const parts = {
-    paint: new Batch(), matte: new Batch(), shiny: new Batch(),
+    style, paint: new Batch(), matte: new Batch(), shiny: new Batch(),
     lights: new Batch(), indicator: new Batch(),
   };
   if (style === 'formula') formula(parts);
@@ -796,7 +1041,7 @@ export function createTrafficVehicle(kind, colorHexNumber = 0x798795, id) {
   if (!shapes.has(style)) shapes.set(style, buildModel(style));
   if (!paints.has(colorHexNumber)) {
     paints.set(colorHexNumber, new THREE.MeshStandardMaterial({
-      color: colorHexNumber, metalness: 0.34, roughness: 0.196, envMapIntensity: 1.21,
+      color: colorHexNumber, vertexColors: true, metalness: 0.36, roughness: 0.196, envMapIntensity: 1.21,
     }));
   }
   const model = shapes.get(style);
@@ -820,6 +1065,8 @@ export function createTrafficVehicle(kind, colorHexNumber = 0x798795, id) {
   return group;
 }
 
-export function signalVehicle(group, blinkBool) {
-  group.getObjectByName('indicator').visible = blinkBool;
+export function signalVehicle(group, blinkBool, direction = 1) {
+  const indicator = group.getObjectByName('indicator');
+  indicator.visible = blinkBool;
+  indicator.scale.x = direction < 0 ? -1 : 1;
 }

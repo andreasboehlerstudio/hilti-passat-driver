@@ -1,4 +1,13 @@
-import { createRun, step, HZ } from '../src/sim.js'
+import * as current from '../src/sim.js'
+import * as legacy from './legacy-sim.js'
+
+const { HZ } = current
+// The full replay string is also bound to the checkpoint. A resumed run
+// therefore keeps its original rules and input width across deployments.
+const formats = {
+  HPD1: { sim: legacy, radix: 32 },
+  HPD2: { sim: current, radix: 64 },
+}
 
 const SITE = 'https://andreasboehlerstudio.github.io'
 const LOCAL = ['http://localhost:5187', 'http://127.0.0.1:5187']
@@ -35,21 +44,21 @@ async function readBody(request) {
 
 function parseReplay(replay) {
   if (typeof replay !== 'string' || replay.length > 65536) throw new Invalid()
-  const parts = /^HPD1\.(\d{1,10})\.(\d{1,7})\.(\d{1,20})\.([\w-]*)$/.exec(replay)
+  const parts = /^(HPD[12])\.(\d{1,10})\.(\d{1,7})\.(\d{1,20})\.([\w-]*)$/.exec(replay)
   if (!parts) throw new Invalid()
-  const [, seed, count, claim, payload] = parts
+  const [, version, seed, count, claim, payload] = parts
   const ticks = Number(count)
   if (Number(seed) > 0xffffffff || ticks < 1 || ticks > MAX_TICKS) throw new Invalid()
   try {
     const bytes = atob(payload.replaceAll('-', '+').replaceAll('_', '/'))
-    return { seed: Number(seed), ticks, claim, bytes }
+    return { ...formats[version], seed: Number(seed), ticks, claim, bytes }
   } catch {
     throw new Invalid()
   }
 }
 
 // Read one delta-encoded change at a time, retaining the next change between requests.
-function nextChange(check, { bytes, ticks }) {
+function nextChange(check, { bytes, ticks, radix }) {
   if (check.offset === bytes.length) {
     check.at = ticks
     return
@@ -57,17 +66,17 @@ function nextChange(check, { bytes, ticks }) {
   const first = check.offset === 0
   let value = 0, factor = 1
   while (true) {
-    if (check.offset === bytes.length || factor > MAX_TICKS * 32) throw new Invalid()
+    if (check.offset === bytes.length || factor > MAX_TICKS * radix) throw new Invalid()
     const byte = bytes.charCodeAt(check.offset++)
     value += (byte & 127) * factor
     if (byte < 128) break
     factor *= 128
   }
-  const delta = Math.floor(value / 32)
+  const delta = Math.floor(value / radix)
   if (!first && !delta) throw new Invalid()
   check.at += delta
   if (check.at >= ticks) throw new Invalid()
-  check.next = value & 31
+  check.next = value & (radix - 1)
 }
 
 function restore(progress) {
@@ -89,7 +98,7 @@ function advance(check, replay) {
       check.mask = check.next
       nextChange(check, replay)
     }
-    step(run, check.mask)
+    replay.sim.step(run, check.mask)
   }
 }
 
@@ -145,7 +154,7 @@ async function submit(request, { DB, LIMITER }) {
     if (!row) throw new Invalid(409, 'Prüfung abgelaufen. Bitte erneut einreichen.')
     check = restore(row.progress)
   } else {
-    check = { run: createRun(input.seed), offset: 0, at: 0, mask: 0 }
+    check = { run: input.sim.createRun(input.seed), offset: 0, at: 0, mask: 0 }
     nextChange(check, input)
   }
   const { run } = check
