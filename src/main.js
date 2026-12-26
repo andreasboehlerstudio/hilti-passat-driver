@@ -1,18 +1,24 @@
 import { createRun, step, LEFT, RIGHT, GAS, BRAKE, FLASH, HZ } from './sim.js'
 import { DriveAudio } from './audio.js'
-import { getBoard, scoreLink } from './leaderboard.js'
+import { getBoard, buildReplay, submitScore, subscribe } from './leaderboard.js'
+import { attachTouch } from './device.js'
 import { createDrive } from './drive.js'
 
 const el=id=>document.getElementById(id)
 const points=new Intl.NumberFormat('de-DE')
 const km=m=> (m/1000).toLocaleString('de-DE',{minimumFractionDigits:2,maximumFractionDigits:2})+' km'
-const labels={end:'Feierabend!',paused:'Pause',help:'Spielhilfe',board:'Rangliste',error:'Startproblem'}
+const labels={newsletter:'Newsletter',quality:'Grafik',end:'Feierabend!',paused:'Pause',help:'Spielhilfe',board:'Rangliste',error:'Startproblem'}
 const audio=new DriveAudio()
 const controls=new Map()
+const flashButton=document.querySelector('[data-key="16"]')
+const scorePanel=document.querySelector('.score')
+let quality='auto'
 let screen='intro', sound=true, best=0n, run, seed, inputs, pulse=0, lastMask=0
 let draw, loading, lastTime, remainder=0
 let pendingFrame=0
 try{
+  const saved=localStorage.getItem('hpd.graphics')
+  if(['auto','ultra','eco'].includes(saved))quality=saved
   best=BigInt(localStorage.getItem('hpd.best')||'0')
   sound=localStorage.getItem('hpd.sound')!=='off'
 }catch { /* Private sessions can play without a saved record. */ }
@@ -25,6 +31,7 @@ function show(name){
   screen=name
   document.body.dataset.screen=name
   controls.clear()
+  resetTouch()
   pulse=0
   document.activeElement?.blur()
   if(name!=='play')audio.silence()
@@ -33,7 +40,7 @@ function show(name){
   el('overlay').hidden=!panel
   if(!panel)return
   el('heading').textContent=labels[name]
-  for(const id of ['help','board','error','stats'])el(id).hidden=id!==(name==='end'?'stats':name)
+  for(const id of ['newsletter','quality','help','board','error','stats'])el(id).hidden=id!==(name==='end'?'stats':name)
   el('confirm').querySelector('span').textContent=({end:'Nochmal fahren',paused:'Weiterfahren',error:'Neu laden'})[name]||'Zurück'
   el('home').hidden=!['end','paused','error'].includes(name)
   el('dismiss').hidden=name==='end'||name==='error'
@@ -44,17 +51,33 @@ function menu(){show('menu')}
 function skip(){if(screen==='intro')menu()}
 el('intro').onclick=skip
 setTimeout(skip,1900)
+const qualityOptions=document.querySelectorAll('[data-quality]')
+function highlightQuality(){
+  for(const button of qualityOptions){
+    button.setAttribute('aria-pressed',String(button.dataset.quality===quality))
+  }
+}
+for(const button of qualityOptions)button.onclick=()=>{
+  quality=button.dataset.quality
+  saveLocal('graphics',quality)
+  highlightQuality()
+  draw?.setQuality(quality)
+}
+el('graphics').onclick=()=>{
+  highlightQuality()
+  show('quality')
+}
 el('rules').onclick=()=>show('help')
 el('home').onclick=menu
 el('confirm').onclick=()=>{
   if(screen==='end')start()
   else if(screen==='paused')resume()
   else if(screen==='error')location.reload()
-  else menu()
+  else closePanel()
 }
-el('dismiss').onclick=()=>screen==='paused'?resume():menu()
+el('dismiss').onclick=closePanel
 el('overlay').onclick=event=>{
-  if(event.target===el('overlay')&&['board','help'].includes(screen))menu()
+  if(event.target===el('overlay')&&['quality','board','help','newsletter'].includes(screen))closePanel()
 }
 
 async function board(force=false){
@@ -79,7 +102,7 @@ async function board(force=false){
       rows.append(item)
     }
   }catch{
-    rows.textContent='GitHub ist gerade nicht erreichbar. Bitte versuche es später erneut.'
+    rows.textContent='Die Rangliste ist gerade nicht erreichbar. Bitte versuche es später erneut.'
   }finally{el('reload').disabled=false}
 }
 el('ranking').onclick=()=>board()
@@ -98,8 +121,12 @@ el('sound').onclick=()=>{
 }
 el('fullscreen').hidden=!document.fullscreenEnabled
 el('fullscreen').onclick=async()=>{
-  if(document.fullscreenElement)await document.exitFullscreen()
-  else await document.documentElement.requestFullscreen()
+  try {
+    if(document.fullscreenElement)await document.exitFullscreen()
+    else await document.documentElement.requestFullscreen()
+  } catch {
+    el('fullscreen').hidden=true
+  }
 }
 
 function finish(){
@@ -123,17 +150,80 @@ function finish(){
     pair.append(number,label)
     el('numbers').append(pair)
   }
-  const {url,copyText}=scoreLink(seed,inputs,run)
-  el('send').href=url
-  el('replay').hidden=!copyText
-  el('replay').value=copyText||''
-  el('replay').onclick=()=>el('replay').select()
-  el('sendHint').textContent=copyText
-    ? 'Kopiere den Fahrbericht ins GitHub-Issue und sende ihn ab. Dein Profilname und die Fahrt werden öffentlich.'
-    : 'Sende das vorausgefüllte Issue auf GitHub ab. Dein Profilname und die Fahrt werden öffentlich. Die Prüfung dauert einen Moment.'
-  if(navigator.clipboard && copyText)el('send').onclick=()=>{navigator.clipboard.writeText(copyText).catch(()=>{})}
-  else el('send').onclick=null
+  replay=buildReplay(seed,inputs,run)
+  el('openBoard').hidden=true
+  el('send').disabled=false
+  el('nickname').disabled=false
+  el('sendHint').textContent='Ohne Konto · Dein Spitzname und die Fahrwerte sind öffentlich. Die Fahrt wird geprüft.'
   setTimeout(()=>show('end'),470)
+}
+
+let replay, submission=0
+try{el('nickname').value=localStorage.getItem('hpd.name')||''}catch{}
+el('openBoard').onclick=()=>board(true)
+el('scoreForm').onsubmit=async event=>{
+  event.preventDefault()
+  const name=el('nickname').value.normalize('NFC').trim()
+  const hint=el('sendHint')
+  if(!/^[\p{L}0-9._ -]{2,18}$/u.test(name)){
+    hint.textContent='Wähle 2–18 Zeichen aus Buchstaben, Ziffern, Leerzeichen, Punkt, Bindestrich und Unterstrich.'
+    return
+  }
+  if(screen!=='end'||el('send').disabled)return
+  const token=++submission
+  el('send').disabled=el('nickname').disabled=true
+  hint.textContent='Fahrt wird geprüft …'
+  try{
+    const result=await submitScore(name,replay,percent=>{
+      if(submission===token)hint.textContent='Fahrt wird geprüft · '+percent+' %'
+    })
+    if(submission!==token)return
+    saveLocal('name',name)
+    el('openBoard').hidden=false
+    if(!result.rank)hint.textContent='Gültige Fahrt. Für die Top 30 hat es diesmal nicht gereicht.'
+    else if(result.improved)hint.textContent='Eingetragen! '+name+' liegt auf Platz '+result.rank+'.'
+    else hint.textContent='Für diesen Namen zählt bereits eine gleich gute oder bessere Fahrt auf Platz '+result.rank+'.'
+  }catch(error){
+    if(submission!==token)return
+    el('send').disabled=el('nickname').disabled=false
+    hint.textContent=error.constructor===Error?error.message:'Keine Verbindung zur Rangliste. Bitte erneut versuchen.'
+  }
+}
+
+let returnTo='menu'
+function openNews(){
+  returnTo=screen
+  el('newsForm').reset()
+  el('signup').disabled=false
+  el('mailHint').hidden=true
+  document.querySelector('.privacy').open=false
+  show('newsletter')
+}
+function closePanel(){
+  if(screen==='newsletter')show(returnTo)
+  else if(screen==='paused')resume()
+  else menu()
+}
+el('newsMenu').onclick=el('news').onclick=openNews
+el('newsForm').onsubmit=async event=>{
+  event.preventDefault()
+  const email=el('email').value.trim()
+  const consent=el('optin').checked
+  if(!consent||!event.target.reportValidity()||el('signup').disabled)return
+  const hint=el('mailHint')
+  hint.hidden=false
+  hint.textContent='Anmeldung wird gespeichert …'
+  el('signup').disabled=true
+  try{
+    const reply=await subscribe(email,consent)
+    el('newsForm').reset()
+    hint.textContent=reply.deliveryEnabled
+      ? 'Danke! Bei einer neuen Anmeldung erhältst du eine E-Mail. Bitte bestätige sie innerhalb von sieben Tagen.'
+      : 'Danke! Deine Adresse ist für die Bestätigung vorgemerkt. Der Mailversand ist noch nicht aktiv.'
+  }catch{
+    hint.textContent='Anmeldung nicht möglich. Prüfe deine Adresse oder versuche es später erneut.'
+    el('signup').disabled=false
+  }
 }
 
 // Use real elements for the score, feedback and speed, independent of WebGL resolution.
@@ -162,14 +252,16 @@ function hud(){
   const lamp=el('flashInfo')
   lamp.classList.toggle('on',run.flash>.2)
   lamp.classList.toggle('ready',run.flashReady)
-  document.querySelector('[data-key="16"]').classList.toggle('ready',run.flashReady||run.flash>.2)
+  flashButton.classList.toggle('ready',run.flashReady)
+  flashButton.classList.toggle('fired',run.flash>.15)
+  scorePanel.classList.toggle('long',run.score>=10000000n)
   const notice=el('notice')
   notice.classList.toggle('alert',run.blocked||run.slow)
   if(run.blocked)notice.textContent=run.waiting?'Mitte belegt · Bremsen!':'Lichthupe + bremsen!'
   else if(run.slow)notice.textContent='Zu langsam  −600 Pkt./s'
   else if(run.slowTicks)notice.textContent='Gas geben · 180 km/h'
   else if(!run.onLeft)notice.textContent='Nur links gibt’s Punkte'
-  else if(run.tick<270 && run.flashReady && matchMedia('(pointer:coarse)').matches)notice.textContent='Lichthupe antippen'
+  else if(run.tick<270 && run.flashReady && document.body.classList.contains('touch'))notice.textContent='Tippen für Lichthupe'
   else notice.textContent=''
 }
 
@@ -205,12 +297,12 @@ function animate(now){
   hud()
   draw(run,brake,dt)
   if(run.crashed)return finish()
-  audio.update(run,brake)
+  audio.update(run,brake,!!(held&GAS))
   pendingFrame=requestAnimationFrame(animate)
 }
 
 function prepare(){
-  if(!loading)loading=createDrive(el('world')).then(render=>{draw=render})
+  if(!loading)loading=createDrive(el('world'),quality).then(render=>{draw=render;draw.setQuality(quality)})
   return loading
 }
 async function start(){
@@ -222,6 +314,7 @@ async function start(){
   try{
     await prepare()
     if(!['menu','end'].includes(screen))return
+    submission++
     seed=crypto.getRandomValues(new Uint32Array(1))[0]
     run=createRun(seed)
     inputs=[]
@@ -243,18 +336,19 @@ el('pauseGame').onclick=pause
 const keys={ArrowLeft:LEFT,KeyA:LEFT,ArrowRight:RIGHT,KeyD:RIGHT,ArrowUp:GAS,KeyW:GAS,ArrowDown:BRAKE,KeyS:BRAKE,Space:FLASH}
 function press(id,bit){
   if(screen!=='play')return
+  if(audio.ctx && audio.ctx.state!=='running')audio.unlock()
   if(bit===FLASH)audio.click()
   if(bit===GAS||bit===BRAKE)controls.set(id,bit)
   else pulse|=bit
 }
 window.addEventListener('keydown',event=>{
-  if(event.altKey||event.metaKey||event.ctrlKey)return
+  if(event.altKey||event.metaKey||event.ctrlKey||event.target instanceof HTMLInputElement)return
   if(screen==='intro')return skip()
   if(event.code==='Escape'||event.code==='KeyP'){
     if(event.repeat)return
     if(screen==='play')pause()
     else if(screen==='paused')resume()
-    else if(screen!=='crash')menu()
+    else if(screen!=='crash')closePanel()
     return
   }
   if(screen==='play'&&keys[event.code]){
@@ -274,12 +368,18 @@ window.addEventListener('resize',()=>{
   })
 })
 document.addEventListener('visibilitychange',()=>{if(document.hidden)pause()})
-for(const button of document.querySelectorAll('[data-key]')){
-  button.addEventListener('pointerdown',event=>{
-    event.preventDefault()
-    button.setPointerCapture(event.pointerId)
-    press(event.pointerId,Number(button.dataset.key))
-  })
-  button.addEventListener('lostpointercapture',event=>controls.delete(event.pointerId))
-}
+const resetTouch = attachTouch(el('world'), press, controls, () => screen === 'play')
+document.addEventListener('click', event => {
+  const button = event.target.closest('button:not([data-key])')
+  if (button && sound) {
+    audio.enable(true)
+    audio.menuClick()
+  }
+})
+window.addEventListener('pagehide', pause)
+window.addEventListener('orientationchange', () => {
+  resetTouch()
+  controls.clear()
+  pulse = 0
+})
 prepare().catch(()=>{})

@@ -64,7 +64,14 @@ function roadSurface(gravel) {
         float grit = noiseAt(p * vec2(.159,.066)) + .44*noiseAt(p*.031);
         float fine = noiseAt(p*vec2(.023,.002)) + noiseAt(p*.004)*.54;
         float shade = sin(s*.055-x*.077)+.32*sin(s*.421-x*.68)+.17*noiseAt(p*.001);
-        float light = smoothstep(-1.06,-.41,shade);
+        // Uneven penumbra under high crowns. The larger patches fade out
+        // where the left bank dips and the open fields start.
+        float source = s+2.55*(x+24.);
+        float cover = .52+.36*sin(source*.013-1.)+.17*sin(source*.033);
+        float grove = smoothstep(.19,.62,cover);
+        float speckle = noiseAt(vec2(source*.0021, x*.0011));
+        float canopy = shade+(speckle+.32*noiseAt(vec2(source*.0054,x*.003)))*.79*grove;
+        float light = mix(1.,smoothstep(-1.1,-.38,canopy),.24+.76*grove);
         float laneX = x < -3.25 ? -x - 6.50 : x;
         float stripe = mod(laneX + 1.875,3.75)-1.875;
         float distanceFromEdge = min(laneX+1.875,9.375-laneX);
@@ -98,7 +105,9 @@ function roadSurface(gravel) {
         float shadeMask = (1.-smoothstep(4.5,5.4,pier)) + (1.-smoothstep(1.3,1.8,steel)) * smoothstep(1.,3.,x);
         base *= mix(vec3(1.),vec3(.54,.65,.76),clamp(shadeMask,0.,1.));
         float rail = smoothstep(-2.01,-1.92,x)*(1.-smoothstep(-1.58,-1.47,x));
-        base *= 1.-.26*rail;
+        float postDist = abs(mod(s+5.+(x+2.7)*2.5,4.)-2.);
+        float post = line(postDist,.078)*smoothstep(-2.72,-2.61,x)*(1.-smoothstep(-1.55,-1.47,x));
+        base *= 1.-light*(.28*rail+.23*post*(1.-rail));
         float beam = exp(-pow(abs((x-playerX)/(.65+.16*max(z,0.))),2.));
         base += vec3(.42,.52,.62)*flash*beam*smoothstep(2.,6.,z)*(1.-smoothstep(8.,60.,z));
         base = mix(base, vec3(.84,.777,.69),smoothstep(55.,554.,z));

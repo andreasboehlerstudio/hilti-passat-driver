@@ -63,14 +63,14 @@ function surface(cols, rows, point) {
   return geometry
 }
 
-function wire(points, radius, curved = true, sides = 6) {
+function wire(points, radius, curved = true, sides = 5) {
   const vectors = points.map(p => new THREE.Vector3(...p))
   const path = curved ? new THREE.CatmullRomCurve3(vectors) : new THREE.LineCurve3(...vectors)
-  return new THREE.TubeGeometry(path, curved ? points.length * 3 : 1, radius, sides)
+  return new THREE.TubeGeometry(path, curved ? Math.ceil(points.length * 1.65) : 1, radius, sides)
 }
 
 function oval(x, y, z, w, h, d) {
-  return new THREE.SphereGeometry(1, 16, 10).scale(w, h, d).translate(x, y, z)
+  return new THREE.SphereGeometry(1, 12, 6).scale(w, h, d).translate(x, y, z)
 }
 
 function texture(width, height, paint) {
@@ -185,19 +185,23 @@ function glassArtwork() {
   })
 }
 
-function bodywork(add, mat) {
+function bodywork(add, mat, compact) {
   const { paint, trim, chrome, black } = mat
-  // The tail, nose and both flanks share the same horizontal profiles.
+  // Keep the sharp creases on the tailgate. Less detail is visible on the
+  // nose and flanks through the fixed chase camera.
+  const flanks = [0, 3, 5, 7, 9, 12, 14, 17, 20, 22, 23, 24, 25].map(i => sections[i])
   for (const rear of [true, false]) {
-    add(paint, surface(rear ? 72 : 32, sections.length - 1, (u, v, i, j) => {
-      const [y, w, z, nose] = sections[j]
+    const profile = rear ? sections : flanks
+    const columns = rear ? (compact ? 30 : 48) : 12
+    add(paint, surface(columns, profile.length - 1, (u, v, i, j) => {
+      const [y, w, z, nose] = profile[j]
       const ratio = sin((u - .5) * PI)
       return rear ? [ratio * w, y, z - crown(ratio)] : [-ratio * w, y, nose + crown(ratio)]
     }))
   }
   for (const side of [-1, 1]) {
-    add(paint, surface(88, sections.length - 1, (u, v, i, j) => {
-      const [y, width, z, nose] = sections[j]
+    add(paint, surface(compact ? 28 : 54, flanks.length - 1, (u, v, i, j) => {
+      const [y, , z, nose] = flanks[j]
       const depth = lerp(z - crown(1), nose + crown(1), side > 0 ? u : 1 - u)
       const dz = Math.min(abs(depth - wheels[0]), abs(depth - wheels[1]))
       const arch = .348 + Math.sqrt(Math.max(0, .373 ** 2 - dz ** 2))
@@ -205,19 +209,21 @@ function bodywork(add, mat) {
       return [side * sectionAt(raised)[1], raised, depth]
     }))
     for (const axle of wheels) {
-      add(trim, surface(36, 1, (u, v) => {
+      add(trim, surface(18, 1, (u, v) => {
         const a = lerp(-.36, PI + .36, u)
         const r = .361 + .017 * v
         return [side * .932, .348 + r * sin(a), axle + r * cos(a)]
       }))
     }
     add(chrome, wire([[side * .92, .309, -.975], [side * .92, .309, 1.125]], .012, false))
-    for (const z of [-.985, .069, 1.052]) {
-      add(black, wire([.313, .552, .759, .909, .939, .956, .985].map(y =>
-        [side * (sectionAt(y)[1] + .001), y, z + .04 * y]), .003))
-    }
-    for (const z of [-.08, .891]) {
-      add(paint, oval(side * .93, .859, z, .022, .017, .085))
+    if (!compact) {
+      for (const z of [-.985, .069, 1.052]) {
+        add(black, wire([.313, .552, .759, .909, .939, .956, .985].map(y =>
+          [side * (sectionAt(y)[1] + .001), y, z + .04 * y]), .003))
+      }
+      for (const z of [-.08, .891]) {
+        add(paint, oval(side * .93, .859, z, .022, .017, .085))
+      }
     }
     add(mat.logo, surface(2, 10, (u, v) => {
       const y = lerp(.548, .685, v)
@@ -226,17 +232,17 @@ function bodywork(add, mat) {
   }
   add(trim, new THREE.BoxGeometry(1.63, .13, 4.25).translate(0, .264, 0))
   // Close the shoulders, including the bonnet's curved outer edges.
-  add(paint, surface(32, 4, (u, v) => {
+  add(paint, surface(18, 2, (u, v) => {
     const t = 2 * u - 1
     return [t * .846, .99 + .013 * sin(v * PI), lerp(2.287 - crown(t), -1.31 + crown(t), v)]
   }))
-  add(paint, surface(32, 6, (u, v) => {
+  add(paint, surface(18, 3, (u, v) => {
     const t = 2 * u - 1
     return [t * lerp(.846, .923, v), lerp(.99, .925, v) + .019 * sin(v * PI), lerp(-1.31, -2.23, v) + crown(t)]
   }))
 }
 
-function cabin(add, mat) {
+function cabin(add, mat, compact) {
   const { paint, black, chrome, glass, stop } = mat
   // A single continuous greenhouse loft, with inset window borders and
   // narrowing pillars. t runs from the belt line to the roof.
@@ -250,21 +256,22 @@ function cabin(add, mat) {
     const [x, y, z] = rearGlass(1, t)
     return [side * x, y, lerp(z, -.985 + .654 * t, u)]
   }
-  add(paint, surface(40, 8, rearGlass))
-  add(mat.backlight, surface(38, 9, (u, v) => {
+  const windowCols = compact ? 20 : 32
+  add(paint, surface(windowCols, 7, rearGlass))
+  add(mat.backlight, surface(windowCols, 7, (u, v) => {
     const p = rearGlass(.04 + u * .92, .061 + v * .905)
     p[2] += .005
     return p
   }))
-  add(glass, surface(32, 10, (u, v) => {
+  add(glass, surface(12, 4, (u, v) => {
     const ratio = 1 - 2 * u
     const [w, y] = rearGlass(1, v)
     return [ratio * w, y + .017 * v * (1 - ratio * ratio), -.985 + .654 * v - .325 * (1 - ratio ** 2)]
   }))
   for (const side of [-1, 1]) {
-    add(paint, surface(10, 12, (u, t) => sideWindow(side, side > 0 ? u : 1 - u, t)))
+    add(paint, surface(2, 6, (u, t) => sideWindow(side, side > 0 ? u : 1 - u, t)))
     for (const [start, end] of [[.031, .256], [.282, .611], [.652, .98]]) {
-      add(glass, surface(4, 10, (u, v) => {
+      add(glass, surface(1, 6, (u, v) => {
         const p = sideWindow(side, lerp(start, end, side > 0 ? u : 1 - u), .027 + .914 * v)
         p[0] += .004 * side
         return p
@@ -273,7 +280,7 @@ function cabin(add, mat) {
     for (const t of [.027, .94]) {
       add(chrome, wire([sideWindow(side, 0, t), sideWindow(side, 1, t)], .011, false))
     }
-    const pillar = Array.from({ length: 10 }, (_, i) => rearGlass(side === 1 ? .961 : .039, i / 9))
+    const pillar = Array.from({ length: 6 }, (_, i) => rearGlass(side === 1 ? .961 : .039, i / 5))
     add(black, wire(pillar, .009))
     add(chrome, wire(pillar.map(([x, y, z]) => [x + side * .02, y, z - .007]), .007))
     add(black, wire([[side * .82, 1, -.76], [side * .99, 1.061, -.721]], .029, false))
@@ -284,15 +291,24 @@ function cabin(add, mat) {
   const roof = (u, v) => {
     const x = 2 * u - 1
     const [px, y, z] = rearGlass(u, 1)
-    return [px, y + (.03 + .034 * sin(v * PI)) * (1 - x ** 12), lerp(z, -.331 - .325 * (1 - x ** 2), v)]
+    const curvature = (.03 + .041 * sin(v * PI)) * (1 - x ** 12)
+    const channels = .008 * Math.exp(-((abs(x) - .78) ** 2) * 460)
+    return [px, y + curvature - channels, lerp(z, -.331 - .325 * (1 - x ** 2), v)]
   }
-  add(paint, surface(40, 20, roof))
-  add(glass, surface(22, 8, (u, v) => {
-    const point = roof(.115 + .77 * u, .477 + .476 * v)
-    point[1] += .005
+  add(paint, surface(compact ? 18 : 34, 10, roof))
+  add(glass, surface(16, 6, (u, v) => {
+    const point = roof(.133 + .734 * u, .378 + .562 * v)
+    point[1] += .006
     return point
   }))
-  add(black, wire(Array.from({ length: 19 }, (_, i) => roof(.077 + .846 * i / 18, .458)), .0035))
+  for (const v of [.378, .655]) {
+    const joint = Array.from({ length: 9 }, (_, i) => {
+      const p = roof(.133 + .734 * i / 8, v)
+      p[1] += .007
+      return p
+    })
+    add(black, wire(joint, .004))
+  }
   for (const side of [-1, 1]) {
     const rail = [[-.37, 1.472], [-.231, 1.524], [.24, 1.557], [.97, 1.555], [1.53, 1.519], [1.66, 1.47]]
       .map(([z, y]) => [side * .586, y, z])
@@ -303,7 +319,7 @@ function cabin(add, mat) {
   add(black, new THREE.ConeGeometry(.049, .103, 10).scale(.57, 1, 1.31).rotateX(.35).translate(0, 1.57, 1.395))
   // Spoiler lip, shadow below it, high brake light and rear wiper.
   for (const [material, delta] of [[black, -.021], [paint, .007]]) {
-    add(material, surface(42, 4, (u, v) => {
+    add(material, surface(compact ? 16 : 26, 3, (u, v) => {
       const t = 2 * u - 1
       return [t * .676, 1.481 + delta - .054 * t ** 4 + .011 * sin(v * PI),
         2.089 - .332 * v - .227 * t ** 8]
@@ -317,18 +333,25 @@ function cabin(add, mat) {
   add(black, oval(.01, 1.058, 2.263, .035, .031, .026))
   add(black, wire([[.012, 1.057, 2.275], [.194, 1.076, 2.26], [.34, 1.079, 2.25]], .014))
   add(black, wire([[.05, 1.062, 2.266], [.355, 1.068, 2.25], [.51, 1.057, 2.24]], .01))
+  const seal = Array.from({ length: 17 }, (_, i) => {
+    const p = rearGlass(.04 + i * .92 / 16, .061)
+    p[2] += .005
+    return p
+  })
+  add(black, wire(seal, .005))
 }
 
-function hatch(add, mat) {
+function hatch(add, mat, compact) {
   const { black, trim, chrome, lens, led, rear, front } = mat
   const decal = (map, brightness = 1) => new THREE.MeshBasicMaterial({
     map, alphaTest: .33, color: new THREE.Color().setScalar(brightness), toneMapped: false,
   })
   const panel = (width, bottom, top, offset) =>
-    surface(24, 6, (u, v) => tail((u - .5) * width, lerp(bottom, top, v), offset))
+    surface(10, 4, (u, v) => tail((u - .5) * width, lerp(bottom, top, v), offset))
   add(mat.logo, panel(.79, .677, .789, .005))
   add(black, new THREE.BoxGeometry(.588, .127, .034).translate(0, .567, 2.388))
-  add(decal(plateArtwork(), .8), new THREE.PlaneGeometry(.577, .122).translate(0, .568, 2.407))
+  add(decal(plateArtwork(), .69), new THREE.PlaneGeometry(.577, .122).translate(0, .568, 2.407))
+  add(black, new THREE.BoxGeometry(.185, .015, .02).translate(0, .637, 2.392))
   const model = texture(768, 80, ctx => {
     ctx.font = 'bold 82px Arial'
     ctx.textAlign = 'center'
@@ -341,26 +364,31 @@ function hatch(add, mat) {
   })
   add(decal(model), panel(.451, .381, .423, .004))
   const lamp = (x, y, offset) => tail(x, y + .021 * (x / .91) ** 6, offset)
-  add(black, surface(120, 4, (u, v) => {
+  const segments = compact ? 44 : 68
+  add(black, surface(segments, 3, (u, v) => {
     const x = (u - .5) * 1.837
     const low = .828 - .048 * smoothstep(abs(x), .423, .606)
     return lamp(x, lerp(low, .931, v), .009)
   }))
-  add(lens, surface(120, 5, (u, v) => {
+  add(lens, surface(segments, 3, (u, v) => {
     const x = (u - .5) * 1.82
     const low = .842 - .05 * smoothstep(abs(x), .423, .606)
     return lamp(x, lerp(low, .918, v), .017 + .005 * sin(v * PI))
   }))
   for (const [material, y, h, depth] of [[rear, .881, .02, .026], [led, .883, .007, .029]]) {
-    add(material, surface(108, 1, (u, v) => lamp((u - .5) * 1.793, y + (v - .5) * h, depth)))
+    add(material, surface(segments, 1, (u, v) => lamp((u - .5) * 1.793, y + (v - .5) * h, depth)))
   }
-  add(mat.halo, surface(88, 1, (u, v) => lamp((u - .5) * 1.79, .881 + (v - .5) * .157, .036)))
+  add(mat.halo, surface(segments, 1, (u, v) => lamp((u - .5) * 1.79, .881 + (v - .5) * .128, .036)))
   add(black, oval(0, .89, 2.412, .071, .071, .021))
-  add(chrome, new THREE.TorusGeometry(.057, .004, 6, 40).translate(0, .892, 2.438))
-  add(decal(badgeArtwork()), new THREE.CircleGeometry(.056, 48).translate(0, .892, 2.44))
+  add(chrome, new THREE.TorusGeometry(.057, .004, 4, 24).translate(0, .892, 2.438))
+  add(decal(badgeArtwork()), new THREE.CircleGeometry(.056, 28).translate(0, .892, 2.44))
   const seam = [[.002, .483], [.528, .483], [.623, .483], [.686, .49], [.722, .521],
     [.735, .59], [.739, .656], [.742, .76], [.746, .855], [.746, .943], [.74, .989]]
   for (const side of [-1, 1]) {
+    for (const x of [.475, .847]) {
+      const [px, y, z] = tail(x * side, .427, .002)
+      add(black, new THREE.TorusGeometry(.012, .0025, 3, 10).translate(px, y, z))
+    }
     for (const start of [.518, .638, .758]) {
       const shape = [[0, .846], [.028, .821], [.088, .821], [.104, .846], [.044, .846]]
       for (const [material, depth, width] of [[rear, .028, .014], [led, .035, .006]]) {
@@ -375,7 +403,7 @@ function hatch(add, mat) {
     add(front, wire([[side * .379, .797, -2.37], [side * .642, .804, -2.352], [side * .882, .806, -2.281]], .02))
   }
   // Lower valance and continuous brightwork around the two dark apertures.
-  add(trim, surface(98, 9, (u, v) => {
+  add(trim, surface(segments, 5, (u, v) => {
     const x = (u - .5) * 1.745
     return tail(x, lerp(.218, .354 - .078 * smoothstep(abs(x), .782, .872), v), .012)
   }))
@@ -383,45 +411,59 @@ function hatch(add, mat) {
     const surround = [[0, .302], [.44, .302], [.724, .302], [.781, .296], [.804, .275], [.807, .25],
       [.788, .242], [.654, .241], [.584, .242], [.53, .261], [.48, .292]]
     add(chrome, wire(surround.map(([x, y]) => tail(x * side, y, .02)), .006))
-    add(black, surface(24, 3, (u, v) => {
+    add(black, surface(8, 2, (u, v) => {
       const x = lerp(.582 - v * .06, .792 - .012 * v, u)
       return tail(side * x, .245 + v * .05, .016)
     }))
   }
 }
 
-function rollingGear(group, add, mat) {
-  const hubs = []
-  for (const z of wheels) {
-    const spokes = []
-    for (const side of [-1, 1]) {
-      // Radial profile includes the tread grooves, the tyre shoulder and bead.
-      const tyre = [[-.117, .239], [-.116, .311], [-.097, .337], [-.085, .343],
-        [-.057, .343], [-.052, .336], [-.047, .343], [-.005, .343], [0, .336],
-        [.005, .343], [.047, .343], [.052, .336], [.057, .343], [.085, .343],
-        [.1, .337], [.114, .31], [.116, .264], [.11, .234], [.091, .218]]
-      add(mat.trim, surface(32, tyre.length - 1, (u, v, i, j) => {
-        const [x, r] = tyre[j]
-        const angle = u * 2 * PI * side
-        return [side * (.8 + x), .343 + r * cos(angle), z + r * sin(angle)]
-      }))
-      add(mat.black, new THREE.CylinderGeometry(.239, .239, .2, 40)
-        .rotateZ(PI / 2).translate(side * .8, .343, z))
-      add(mat.chrome, new THREE.TorusGeometry(.226, .012, 7, 40)
-        .rotateY(PI / 2).translate(side * .908, .343, z))
-      for (let i = 0; i < 10; i++) {
-        const a = i * PI / 5
-        spokes.push(new THREE.BoxGeometry(.024, .226, .029).translate(side * .906, .112, 0).rotateX(a))
-      }
-      spokes.push(new THREE.CylinderGeometry(.068, .068, .035, 18)
-        .rotateZ(PI / 2).translate(side * .918, 0, 0))
+function rollingGear(group, compact) {
+  // Both axles share a single indexed mesh. Vertex colours keep tread, rim
+  // and spokes on the same rotating part without increasing draw calls.
+  const wheelParts = []
+  function part(geometry, shade) {
+    const color = new THREE.Float32BufferAttribute(new Float32Array(geometry.attributes.position.count * 3), 3)
+    for (let i = 0; i < color.count; i++) {
+      const value = typeof shade === 'number' ? shade : shade(i)
+      color.setXYZ(i, value, value, value)
     }
-    const axle = new THREE.Mesh(mergeGeometries(spokes), mat.chrome)
+    geometry.setAttribute('color', color)
+    wheelParts.push(geometry)
+  }
+  const steps = compact ? 20 : 32
+  const tyre = [[-.116, .233], [-.112, .317], [-.084, .343], [-.009, .343],
+    [0, .336], [.009, .343], [.084, .343], [.113, .32], [.116, .233]]
+  for (const side of [-1, 1]) {
+    part(surface(steps, tyre.length - 1, (u, v, i, j) => {
+      const [x, r] = tyre[j]
+      const angle = u * 2 * PI * side
+      return [side * (.8 + x), r * cos(angle), r * sin(angle)]
+    }), i => {
+      const row = Math.floor(i / (steps + 1))
+      if (row === 4) return .003
+      return row >= 2 && row <= 6 && i % 2 ? .022 : .014
+    })
+    part(new THREE.CylinderGeometry(.236, .236, .2, steps)
+      .rotateZ(PI / 2).translate(side * .8, 0, 0), .008)
+    part(new THREE.TorusGeometry(.225, .011, 4, steps)
+      .rotateY(PI / 2).translate(side * .908, 0, 0), .49)
+    for (let i = 0; i < 5; i++) {
+      part(new THREE.BoxGeometry(.022, .442, .028).translate(side * .906, 0, 0).rotateX(i * PI / 5), .33)
+    }
+    part(new THREE.CylinderGeometry(.058, .058, .035, 10)
+      .rotateZ(PI / 2).translate(side * .918, 0, 0), .51)
+  }
+  const geometry = mergeGeometries(wheelParts)
+  const material = new THREE.MeshStandardMaterial({
+    vertexColors: true, metalness: .34, roughness: .57, envMapIntensity: .35, side: THREE.DoubleSide,
+  })
+  return wheels.map(z => {
+    const axle = new THREE.Mesh(geometry, material)
     axle.position.set(0, .343, z)
     group.add(axle)
-    hubs.push(axle)
-  }
-  return hubs
+    return axle
+  })
 }
 
 // A close row of trees moves relative to the distant environment map. Both
@@ -442,11 +484,16 @@ function reflectRoadside(material, trees, valley, travel, glazing) {
     ` + shader.fragmentShader.replace('#include <opaque_fragment>', `
       float roof = smoothstep(1.40, 1.47, carPoint.y);
       float sill = smoothstep(.921, .975, carPoint.y) * (1. - smoothstep(1.03, 1.09, carPoint.y));
+      float shoulder = smoothstep(.47, .83, abs(carPoint.x)) * smoothstep(1.88, 2.2, carPoint.z);
       bool rearWindow = glazing && carPoint.z > 1.75;
-      if (rearWindow || roof > 0.0 || sill > 0.0) {
+      if (rearWindow || roof > 0.0 || sill > 0.0 || shoulder > 0.) {
         vec3 ray = reflect(-normalize(vViewPosition), normal);
         float side = abs(carPoint.x);
         float lateral = side + abs(ray.x) * .22;
+        float sunlight = 1.;
+        #if NUM_DIR_LIGHTS > 0
+          sunlight = clamp(directionalLights[0].color.r * .3, .12, 1.);
+        #endif
         float longitudinal = rearWindow ? (carPoint.y - 1.) * 2.2 : (2.1 - carPoint.z) * .36;
         float treeU = fract(travel + lateral * .37 + longitudinal * .016 + ray.z * .071
           + (carPoint.x > 0. ? .465 : .135));
@@ -456,15 +503,26 @@ function reflectRoadside(material, trees, valley, travel, glazing) {
         vec2 skyUV = vec2(.44 + ray.x * .33 + carPoint.x * .2, .4 + .24 * longitudinal + .18 * ray.y);
         vec3 sky = texture2D(horizon, skyUV, 1.).rgb;
         float sunward = smoothstep(.06, .69, -carPoint.x);
-        vec3 reflection = mix(sky, foliage * .35 + vec3(.015,.021,.029), leaves);
+        vec3 reflection = mix(sky, foliage * .35 + vec3(.015,.021,.029), leaves) * (.2 + .8 * sunlight);
         if (glazing) {
           float shade = 1. - smoothstep(.58, .92, longitudinal);
           vec3 tint = mix(vec3(.053, .069, .086), vec3(.37, .255, .16), sunward);
-          outgoingLight = outgoingLight * .6 + (rearWindow ? shade : .64) * reflection * tint;
+          if (rearWindow) {
+            outgoingLight = outgoingLight * .64 + shade * reflection * tint;
+          } else {
+            float band = smoothstep(.12, .94, longitudinal + ray.x * .38);
+            outgoingLight = outgoingLight * .16 + reflection * vec3(.13,.16,.22) * band;
+          }
         } else {
-          vec3 varnish = outgoingLight * vec3(.66,.23,.22) + reflection * vec3(.27,.18,.21);
+          float facing = smoothstep(.28, .9, ray.y + .24 * longitudinal);
+          vec3 varnish = outgoingLight * vec3(.69,.17,.18) + reflection * vec3(.31,.22,.29) * (.3 + facing);
           float rim = .35 + .65 * smoothstep(.2, .75, side);
-          outgoingLight = mix(outgoingLight, varnish * (1. - .53 * leaves), max(roof, sill * rim));
+          float panel = max(max(roof, sill * rim), shoulder * .7);
+          outgoingLight = mix(outgoingLight, varnish * (1. - .57 * leaves), panel);
+          // Warm sunset glint along the clear coat where the panel curves.
+          vec2 offset = (ray.xy - vec2(-.55, .23)) * vec2(5., 2.);
+          float glint = 1. - smoothstep(.0, 1.65, dot(offset, offset));
+          outgoingLight += vec3(.44,.27,.12) * sunlight * sunward * glint * (1. - leaves);
         }
       }
       #include <opaque_fragment>
@@ -472,14 +530,14 @@ function reflectRoadside(material, trees, valley, travel, glazing) {
   }
 }
 
-export function createPassat(logoTexture, trees, valley) {
+export function createPassat(logoTexture, trees, valley, compact = Math.min(globalThis.innerWidth, globalThis.innerHeight) < 560) {
   const group = new THREE.Group()
   group.name = 'HILTI Passat Variant'
   const standard = (color, roughness, metalness, envMapIntensity = 1) =>
     new THREE.MeshStandardMaterial({ color, roughness, metalness, envMapIntensity, side: THREE.DoubleSide })
   const unlit = color => new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, toneMapped: false })
   const mat = {
-    paint: new THREE.MeshPhysicalMaterial({
+    paint: compact ? standard(0xa30917, .24, .39, .62) : new THREE.MeshPhysicalMaterial({
       color: 0xaa0715, metalness: .43, roughness: .25, clearcoat: .66,
       clearcoatRoughness: .125, envMapIntensity: .58, side: THREE.DoubleSide,
     }),
@@ -516,9 +574,9 @@ export function createPassat(logoTexture, trees, valley) {
     if (!batches.has(material)) batches.set(material, [])
     batches.get(material).push(geometry)
   }
-  bodywork(add, mat)
-  cabin(add, mat)
-  hatch(add, mat)
+  bodywork(add, mat, compact)
+  cabin(add, mat, compact)
+  hatch(add, mat, compact)
   // Lift the rear sill and tuck its lower valance under the car. Apply once
   // to the body and its trim so the wheel tread stays on the road.
   for (const panels of batches.values()) {
@@ -532,7 +590,7 @@ export function createPassat(logoTexture, trees, valley) {
       }
     }
   }
-  const hubs = rollingGear(group, add, mat)
+  const hubs = rollingGear(group, compact)
   for (const [material, geometries] of batches) {
     const mesh = new THREE.Mesh(geometries.length === 1 ? geometries[0] : mergeGeometries(geometries), material)
     mesh.name = Object.keys(mat).find(key => mat[key] === material) || 'decal'
@@ -547,10 +605,12 @@ export function createPassat(logoTexture, trees, valley) {
 export function updatePassat(group, braking, distanceMeters, flashStrength) {
   const { mat, hubs, travel } = group.userData.passat
   travel.value = (distanceMeters % 116) / 116
-  for (const hub of hubs) hub.rotation.x = -distanceMeters / .343
+  const rotation = -(distanceMeters / .343) % (2 * PI)
+  for (const hub of hubs) hub.rotation.x = rotation
   mat.stop.color.setHex(braking ? 0xff1e12 : 0x640813)
-  mat.led.color.setHex(braking ? 0xffefe1 : 0xffada2)
-  mat.halo.opacity = braking ? .94 : .47
-  mat.lens.emissive.setHex(braking ? 0xc3000a : 0x180002)
+  mat.led.color.setHex(braking ? 0xffefe1 : 0xff8375)
+  mat.rear.color.setHex(braking ? 0xff1025 : 0xd71023)
+  mat.halo.opacity = braking ? .68 : .17
+  mat.lens.emissive.setHex(braking ? 0xac0009 : 0x100002)
   mat.front.color.setScalar(.68 + flashStrength * 2)
 }

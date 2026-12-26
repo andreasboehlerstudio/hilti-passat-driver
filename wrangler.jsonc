@@ -1,0 +1,24 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "hpd-rangliste",
+  "main": "worker/index.js",
+  "compatibility_date": "2026-12-26",
+  "workers_dev": true,
+  "preview_urls": false,
+  "d1_databases": [{
+    "binding": "DB",
+    "database_name": "hpd-rangliste",
+    "database_id": "bf56ca86-0d3b-4380-8802-7f4f78cf234d"
+  }],
+  "ratelimits": [{
+    "name": "LIMITER",
+    "namespace_id": "2641589",
+    "simple": { "limit": 30, "period": 60 }
+  }],
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 0.02,
+    "logs": { "invocation_logs": false },
+    "traces": { "enabled": true, "head_sampling_rate": 0.005 }
+  }
+}

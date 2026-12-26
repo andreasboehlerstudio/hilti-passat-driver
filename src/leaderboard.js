@@ -1,7 +1,4 @@
-export const REPOSITORY = 'andreasboehlerstudio/hilti-passat-driver'
-const API = 'https://api.github.com/repos/' + REPOSITORY
-const NEW_ISSUE = 'https://github.com/' + REPOSITORY + '/issues/new'
-const TITLE = '[HPD] Highscore'
+const API = import.meta.env?.DEV ? 'http://127.0.0.1:8787/scores' : 'https://hpd-rangliste.wardrobedraft-service.workers.dev/scores'
 
 // Each change packs five input bits and a variable-length tick delta.
 // Most button releases take one byte. Pauses need no special handling.
@@ -20,27 +17,35 @@ function pack(inputs) {
   return btoa(bytes).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '')
 }
 
-export function scoreLink(seed, inputs, state) {
-  const body = ['HPD1', seed >>> 0, state.tick, state.score, pack(inputs)].join('.')
-  const url = new URL(NEW_ISSUE)
-  url.searchParams.set('title', TITLE)
-  url.searchParams.set('body', body)
-  if (url.href.length <= 6000) return { url: url.href, copyText: null }
-  url.searchParams.delete('body')
-  return { url: url.href, copyText: body }
+export function buildReplay(seed,inputs,state) {
+  return ['HPD1', seed >>> 0, state.tick, state.score, pack(inputs)].join('.')
 }
 
 let cache, pending
 let fetchedAt = 0
 
+async function request(body){
+  const controller = new AbortController()
+  const timer = setTimeout(()=>controller.abort(),12000)
+  try {
+    const response = await fetch(API, {
+      method: body ? 'POST' : 'GET',
+      headers: body ? {'Content-Type':'application/json'} : {},
+      body: body && JSON.stringify(body),
+      credentials:'omit',
+      cache:'no-store',
+      signal: controller.signal,
+    })
+    const data=await response.json()
+    if(!response.ok)throw new Error(data.error||'Bitte später erneut versuchen.')
+    return data
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 async function loadBoard() {
-  const response = await fetch(API + '/contents/board.json?ref=scores', {
-    headers: { Accept: 'application/vnd.github.raw+json' },
-    cache: 'no-store',
-    signal: AbortSignal.timeout(8000),
-  })
-  if (!response.ok) throw new Error('Rangliste nicht erreichbar (' + response.status + ')')
-  const rows = await response.json()
+  const rows = await request()
   if (!Array.isArray(rows)) throw new Error('Ungültige Rangliste')
   cache = rows.slice(0, 30)
   fetchedAt = Date.now()
@@ -51,4 +56,39 @@ export async function getBoard({ force = false } = {}) {
   if (!force && cache && Date.now() - fetchedAt < 60000) return cache
   if (!pending) pending = loadBoard().finally(() => { pending = null })
   return pending
+}
+
+// The worker advances a bounded part of the run per request, keeping its
+// progress server-side. Only explicitly named fields leave the browser.
+export async function submitScore(name,replay,onProgress=()=>{}) {
+  const ticks=Number(replay.split('.')[2])
+  const limit=Math.ceil(ticks/480)+2
+  let cursor
+  for(let n=0;n<limit;n++) {
+    const data=await request({name,replay,cursor})
+    if(!data.cursor){
+      if(typeof data.improved!=='boolean')break
+      cache=undefined
+      return data
+    }
+    cursor=data.cursor
+    onProgress(Math.min(99,Math.floor((n+1)*48000/ticks)))
+  }
+  throw new Error('Die Prüfung konnte nicht abgeschlossen werden.')
+}
+
+export async function subscribe(email,consent){
+  if(consent!==true)throw new Error('Bestätigung erforderlich.')
+  const base=import.meta.env?.DEV?'http://127.0.0.1:8788':'https://hpd-newsletter.wardrobedraft-service.workers.dev'
+  const controller=new AbortController()
+  const timer=setTimeout(()=>controller.abort(),12000)
+  try {
+    const response=await fetch(base+'/subscribe',{
+      method:'POST',headers:{'Content-Type':'application/json'},credentials:'omit',
+      body:JSON.stringify({email,consent}),signal:controller.signal
+    })
+    const data=await response.json()
+    if(!response.ok||!data.accepted)throw new Error('Anmeldung fehlgeschlagen.')
+    return data
+  }finally{clearTimeout(timer)}
 }

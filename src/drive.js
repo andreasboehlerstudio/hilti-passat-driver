@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { graphicsProfile } from './device.js'
 import {makeLens} from './optics.js'
 import { createPassat, updatePassat } from './passat.js'
 import { createTrafficVehicle, signalVehicle } from './traffic.js'
@@ -18,12 +19,15 @@ function paintMap(width,height,paint){
 
 async function loadImages(){
   const loader=new T.TextureLoader()
-  const [valley,trees,gravel,wood,svg]=await Promise.all([
+  const [valley,trees,gravel,wood,grove,svg]=await Promise.all([
     loader.loadAsync('./valley.webp'), loader.loadAsync('./trees.webp'),
-    loader.loadAsync('./asphalt.webp'),loader.loadAsync('./forest.webp'),
+    loader.loadAsync('./asphalt.webp'),loader.loadAsync('./forest.webp'),loader.loadAsync('./grove.webp'),
     fetch('./hilti.svg').then(response=>response.text()),
   ])
-  trees.colorSpace=valley.colorSpace=T.SRGBColorSpace
+  grove.wrapS=T.MirroredRepeatWrapping
+  grove.anisotropy=4
+  trees.anisotropy=4
+  grove.colorSpace=trees.colorSpace=valley.colorSpace=T.SRGBColorSpace
   const path=new DOMParser().parseFromString(svg,'image/svg+xml').querySelector('path')
   const logo=paintMap(1050,150,ctx=>{
     ctx.scale(2.5,2.5)
@@ -52,7 +56,7 @@ async function loadImages(){
   wood.wrapS=T.MirroredRepeatWrapping
   wood.anisotropy=4
   wood.colorSpace=T.SRGBColorSpace
-  return {valley,trees,logo,environment,gravel,wood}
+  return {valley,trees,logo,environment,gravel,wood,grove}
 }
 
 function shadowMaker(){
@@ -91,15 +95,15 @@ function vehicles(scene, addShadow) {
   const available=new Map()
   const visible=new Map()
   const oncoming=[]
-  function make(kind,color,width,length){
-    const model=createTrafficVehicle(kind,color)
+  function make(kind,color,width,length,id){
+    const model=createTrafficVehicle(kind,color,id)
     addShadow(model,width,length)
     scene.add(model)
     return model
   }
   for(let i=0;i<16;i++){
     const truck=i%6===5
-    oncoming.push(make(truck?'truck':'car',paint[i%paint.length],truck?2.55:1.86,truck?16.4:4.6))
+    oncoming.push(make(truck?'truck':'car',paint[i%paint.length],truck?2.55:1.86,truck?16.4:4.6,i))
   }
   return (frame,run)=>{
     for(const [id,obj] of visible){
@@ -114,9 +118,9 @@ function vehicles(scene, addShadow) {
       if(!obj){
         const palette=['sport','formula'].includes(car.kind)?exotic:paint
         const color=car.kind==='truck'?0xe9e6d9:palette[(car.id-1)%palette.length]
-        const key=car.kind+color
+        const key=car.kind+color+':'+(car.kind==='car'?car.id%4:0)
         if(!available.has(key))available.set(key,[])
-        obj=available.get(key).pop() || make(car.kind,color,car.width,car.length)
+        obj=available.get(key).pop() || make(car.kind,color,car.width,car.length,car.id)
         obj.userData.key=key
         obj.visible=true
         visible.set(car.id,obj)
@@ -136,12 +140,13 @@ function vehicles(scene, addShadow) {
   }
 }
 
-export async function createDrive(canvas) {
+export async function createDrive(canvas,mode='auto') {
+  const profile=graphicsProfile(mode)
   const renderer=new T.WebGLRenderer({canvas,antialias:false,alpha:false,powerPreference:'high-performance'})
-  const lens=makeLens(renderer)
+  const lens=makeLens(renderer,profile)
   const camera=new T.PerspectiveCamera(43,1,.12,645)
   const scene=new T.Scene()
-  const {valley,trees,logo,environment,gravel,wood}=await loadImages()
+  const {valley,trees,logo,environment,gravel,wood,grove}=await loadImages()
   scene.environment=environment
   scene.environmentIntensity=.78
   scene.fog=new T.FogExp2(0xab9c89,.00283)
@@ -155,41 +160,58 @@ export async function createDrive(canvas) {
   const light=new T.SpotLight(0xdbf4ff,0,130,.235,.63,1.22)
   scene.add(light,light.target)
   const addShadow=shadowMaker()
-  const player=createPassat(logo,trees,valley)
-  addShadow(player,1.86,4.92)
-  scene.add(player)
+  let player
+  const models=new Map()
+  function switchCar(){
+    if(player)player.visible=false
+    player=models.get(profile.compact)
+    if(!player){
+      player=createPassat(logo,trees,valley,profile.compact)
+      addShadow(player,1.86,4.92)
+      models.set(profile.compact,player)
+      scene.add(player)
+    }
+    player.visible=true
+  }
+  switchCar()
   const road=buildRoad(scene,gravel,wood)
-  const scenery=landscape(scene,valley,trees)
+  const scenery=landscape(scene,valley,trees,grove,profile)
   const cars=vehicles(scene,addShadow)
   let follow=0, previous=0, roll=0
-  let scale=Math.min(1.65,window.devicePixelRatio)
+  let quality=1, steady=0
   function resize(){
     camera.aspect=innerWidth/innerHeight
-    renderer.setPixelRatio(Math.min(scale,Math.sqrt(2950000/(innerWidth*innerHeight))))
+    const cap=Math.min(profile.pixelRatio,Math.sqrt(profile.maxPixels/(innerWidth*innerHeight)))
+    renderer.setPixelRatio(quality*cap)
     renderer.setSize(innerWidth,innerHeight,false)
   }
   window.addEventListener('resize',resize)
   resize()
 
   let measured=0, frames=0
-  return (run,brake,dt=1/60)=>{
+  function draw(run,brake,dt=1/60){
     if(run.tick===0) {
       previous=follow=run.x
       roll=0
       measured=frames=0
     }
-    if (dt>0&&dt<.2) {
+    if (profile.mode!=='ultra'&&dt>0&&dt<.2) {
       measured+=dt
       frames++
-      if(frames===65) {
-        if(measured>1.8 && scale>.8) {
-          scale=Math.max(.78,scale*.79)
+      if(measured>=1.15 && frames>=14){
+        const average=measured/frames
+        const next=average>.026 ? Math.max(.58,quality*.83)
+          : average<.018 && ++steady>=3 ? Math.min(1,quality+.08) : quality
+        if(average>=.018 || next!==quality)steady=0
+        if(next!==quality){
+          quality=next
           resize()
         }
         measured=frames=0
       }
     }
     const frame=alignment(run.distance)
+    frame.sunX=T.MathUtils.clamp(-.36*camera.aspect+.087,-.29,-.07)
     road(frame,run)
     cars(frame,run)
     const lean = Math.min(1,Math.max(-1,(run.x-previous)/Math.max(.001,dt)/12))
@@ -209,12 +231,22 @@ export async function createDrive(canvas) {
     hemi.intensity=underBridge ? .69 : 1.31
     const boost=T.MathUtils.clamp((run.speed-204)/261,0,1)
     const narrow=Math.max(0,1.37-camera.aspect)
-    camera.fov=43+boost*6.2+narrow*23
+    const motion=profile.motion.matches ? 0 : 1
+    camera.fov=43+boost*6.2*motion+narrow*23
     camera.updateProjectionMatrix()
     camera.position.set(follow*.64+run.x*.36,2.29+.18*boost+narrow*.87,7.01+1.48*narrow)
     camera.rotation.order='YXZ'
-    camera.rotation.set(-(.141+narrow*.064), (follow-run.x)*.052-frame.yaw(38)*.36, -roll*.017)
+    camera.rotation.set(-(.141+narrow*.064), (follow-run.x)*.052-frame.yaw(38)*.36, -roll*.017*motion)
     scenery(frame,camera)
     lens(scene,camera,frame,run.speed)
   }
+  draw.setQuality=next=>{
+    if(profile.mode===next)return
+    Object.assign(profile,graphicsProfile(next))
+    switchCar()
+    quality=1
+    measured=frames=steady=0
+    resize()
+  }
+  return draw
 }
