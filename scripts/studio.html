@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="de">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Newsletter · Andreas Boehler Studio</title>
+<style>
+*{box-sizing:border-box}
+body{margin:auto;max-width:1260px;padding:2.5rem 4vw;background:#121316;color:#fafafa;font:16px/1.5 system-ui}
+header{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #47474c;padding-bottom:18px}
+header b,small{text-transform:uppercase;letter-spacing:.1em;font-size:12px}
+h1{font:italic 900 clamp(32px,4vw,60px)/1 Arial;letter-spacing:-.05em;text-transform:uppercase;margin:26px 0}
+h1::before{content:'';display:inline-block;width:.21em;height:.72em;transform:skewX(-11deg);background:#f10a31;margin-right:15px}
+h2{font-size:21px;margin:0 0 16px}
+main{display:grid;grid-template-columns:1fr 1fr;gap:26px;margin:26px 0}
+article,form{padding:24px;border:1px solid #393a41;background:#1a1b1e;border-radius:10px;min-width:0}
+label{display:block;color:#ceced1;font-size:15px;margin-bottom:16px}
+input,textarea,button{font:inherit;color:inherit;background:#101114;border-radius:5px;border:1px solid #48484e;padding:10px 12px}
+input,textarea{width:100%;margin-top:5px;color:white;color-scheme:dark}
+textarea{resize:vertical;min-height:180px}
+button{background:#33353b;font-weight:650;cursor:pointer}
+button:hover{border-color:white}
+button[type=submit]{background:#ce0025;border:none;margin-left:10px}
+button:disabled{opacity:.42;cursor:default}
+iframe{width:100%;height:100%;min-height:490px;background:#eff1f6;border:0;border-radius:10px}
+p,li{color:#d8d8dd}
+#status{color:#ffd39e}
+#result{color:#a7e6bf}
+a{color:inherit}
+li{margin:8px 0;overflow-wrap:anywhere}
+li button{padding:5px 10px;margin-left:14px}
+@media(max-width:850px){main{grid-template-columns:1fr}header{display:block}header button{display:block;margin-top:12px}button[type=submit]{margin:8px 0}}
+</style>
+<header><b>Andreas Boehler Studio &nbsp; / &nbsp; HILTI Passat Driver</b><button id="list">Adressen anzeigen</button></header>
+<h1>Newsletter</h1>
+<p id="status">Liste wird geladen …</p>
+<ol id="people" hidden></ol>
+<main>
+<form id="issue">
+  <h2>Neue Ausgabe</h2>
+  <label>Betreff<input id="subject" required maxlength="125" placeholder="Was gibt’s Neues auf der A 5?"></label>
+  <label>Nachricht<textarea id="body" required maxlength="6500" placeholder="Dein Text für die bestätigten Abonnenten"></textarea></label>
+  <label>Versand ab (Ortszeit)<input id="time" type="datetime-local" required></label>
+  <button type="button" id="preview">Vorschau</button>
+  <button type="submit" id="schedule" disabled>Versand planen</button>
+  <p id="result" role="status"></p>
+</form>
+<iframe sandbox title="Newsletter-Vorschau"></iframe>
+</main>
+<article><h2>Letzte Ausgaben</h2><ul id="history"></ul><p>Die Warteschlange prüft alle fünf Minuten, was ansteht. Nur bestätigte Adressen erhalten Ausgaben. Bis zu 270 E-Mails täglich inklusive Anmeldebestätigungen und Benachrichtigungen.</p></article>
+<script>
+const $=id=>document.getElementById(id)
+const token=location.hash.slice(1)
+let ready=false
+let previewed=false
+const offline='Cloudflare ist nicht erreichbar. Prüfe deine Wrangler-Anmeldung und die Verbindung.'
+async function api(url,body={}){
+ const res=await fetch(url,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(body)})
+ if(!res.ok)throw Error(offline)
+ return res.json()
+}
+const message=()=>({subject:$('subject').value,body:$('body').value})
+async function refresh(){
+ const info=await api('/status')
+ ready=info.ready
+ $('status').textContent=(info.test?'LOKALER TEST · ':'')+info.active+' bestätigt · '+(info.total-info.active)+' vorgemerkt · '+(ready?'Versanddienst verbunden':'Versand pausiert. Absender bei Brevo bestätigen und „Brevo verbinden.cmd“ starten.')
+ $('history').replaceChildren()
+ for(const entry of info.campaigns){
+  const row=document.createElement('li')
+  row.textContent=entry.subject+' · '+new Date(entry.scheduled_at*1000).toLocaleString('de-DE')+(entry.closed_at?' · Beendet':'')
+  if(!entry.closed_at){
+   const b=document.createElement('button')
+   b.textContent='Stoppen'
+   b.onclick=async()=>{if(confirm('Ausstehende Zustellungen dieser Ausgabe stoppen?')){await api('/cancel',{id:entry.id});await refresh()}}
+   row.append(b)
+  }
+  $('history').append(row)
+ }
+ if(!info.campaigns.length)$('history').textContent='Noch keine Ausgabe geplant.'
+}
+$('list').onclick=async()=>{
+ if(!$('people').hidden){
+  $('people').replaceChildren()
+  $('people').hidden=true
+  $('list').textContent='Adressen anzeigen'
+  return
+ }
+ const info=await api('/list')
+ $('people').textContent=info.rows.length?'Neueste Anmeldungen (maximal 300)':'Noch keine Anmeldungen.'
+ for(const row of info.rows){
+  const li=document.createElement('li')
+  li.textContent=row.email+(row.confirmed_at?' · bestätigt':' · unbestätigt')
+  $('people').append(li)
+ }
+ $('people').hidden=false
+ $('list').textContent='Adressen ausblenden'
+}
+$('issue').oninput=e=>{if(e.target.id!=='time'){previewed=false;$('schedule').disabled=true}}
+$('preview').onclick=async()=>{
+ const sample={subject:$('subject').value.trim()||'Deine neue Ausgabe',body:$('body').value.trim()||'Hier erscheint dein Text. Der Link zum Spiel und die Abmeldung sind automatisch dabei.'}
+ const result=await api('/preview',sample)
+ document.querySelector('iframe').srcdoc=result.preview
+ previewed=sample.subject===$('subject').value.trim()&&sample.body===$('body').value.trim()
+ $('schedule').disabled=!(ready&&previewed)
+}
+$('issue').onsubmit=async event=>{
+ event.preventDefault()
+ const when=new Date($('time').value)
+ if(!previewed||!ready||when.getTime()<Date.now()+120000){
+  $('result').textContent='Bitte Vorschau laden und einen Termin mindestens zwei Minuten in der Zukunft wählen.'
+  return
+ }
+ if(!confirm('Diese Ausgabe ab '+when.toLocaleString('de-DE')+' an die bestätigte Liste versenden?'))return
+ $('schedule').disabled=true
+ try{
+  await api('/schedule',{...message(),approved:true,time:when.getTime()})
+  $('issue').reset()
+  previewed=false
+  $('result').textContent='Ausgabe eingeplant.'
+  await refresh()
+ }catch{$('result').textContent='Status konnte nicht ermittelt werden. Bitte vor erneutem Planen die Liste der Ausgaben prüfen.'}
+}
+refresh().catch(()=>$('status').textContent=offline)
+$('preview').click()
+</script>
+</html>
