@@ -7,7 +7,7 @@ const densityAt=(s,side)=>.52+.36*Math.sin(s*.013+side)+.17*Math.sin(s*.033)
 
 // Dither only the very distant silhouettes. This keeps depth testing and fog
 // for the foliage, with no transparent sorting and no movement of the roots.
-function woodlandMaterial(map,snow,range,bank=false){
+export function woodlandMaterial(map,snow,range,bank=false){
   const mat=new T.MeshBasicMaterial({map,side:T.DoubleSide,alphaTest:.49,vertexColors:!bank})
   mat.userData.cloud={value:0}
   mat.customProgramCacheKey=()=>bank?'woodland-skyline':'woodland-tree'
@@ -107,7 +107,7 @@ function canopy(scene,grove,side,snow){
 
 // One indexed mesh per species. The trunk and tapered forks share the same
 // draw as the lobes of the crown. Negative V selects a strip of oak bark.
-function treeGeometry(type){
+export function treeGeometry(type){
   const points=[],uv=[],colors=[],indices=[]
   const pine=type===1,shrub=type===3
   const centre=[.508,.494,.463,.456][type]

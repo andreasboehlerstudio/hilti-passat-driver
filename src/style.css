@@ -412,10 +412,7 @@ body:not([data-screen="menu"]) #graphics{display:none}
 #mapView button{display:flex;align-items:center;justify-content:center;gap:6px;min-height:36px;
   padding:0 13px;border-radius:4px;font-size:15px;font-weight:700;color:#b1b5bf}
 #mapView button[aria-pressed=true]{background:#fff;color:#101117;box-shadow:0 1px 5px #0006}
-#mapView button:focus-visible,#mapCredits:focus-visible{outline-offset:1px}
-#mapCredits{display:flex;align-items:center;gap:2px;min-height:38px;color:#c0c3cb;font-size:14px;text-decoration:underline;text-underline-offset:3px}
-#mapCredits svg{width:1em;height:1em}
-#mapCredits:hover{color:white}
+#mapView button:focus-visible{outline-offset:1px}
 #mapFilters{display:flex;align-items:stretch;gap:5px}
 #mapFilters button{
   display:flex;align-items:center;justify-content:center;gap:7px;min-height:42px;
@@ -461,7 +458,6 @@ body:not([data-screen="menu"]) #graphics{display:none}
 @media(max-width:880px),(max-height:540px){
   .mapToolbar,.mapMedia{gap:9px}
   #mapView button{padding:0 8px;gap:4px;font-size:14px}
-  #mapCredits{font-size:13px}
   #mapFilters{flex:1;min-width:0}
   #mapFilters button{flex:1;padding:0;gap:5px;min-width:0;font-size:14px}
   .stageCopy{padding:8px 10px 10px;font-size:14px}
@@ -494,7 +490,6 @@ body:not([data-screen="menu"]) #graphics{display:none}
 @media(max-width:370px){
   #mapFilters{gap:3px}
   #mapView button{font-size:13px}
-  #mapCredits{font-size:12px}
   #mapHint{font-size:12px}
   .stageCopy{font-size:12px}
   .stageStats{font-size:11.5px}

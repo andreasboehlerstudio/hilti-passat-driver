@@ -23,7 +23,7 @@ try{
     await page.waitForFunction(()=>Array.from(document.querySelectorAll('.stageShot img')).filter(el=>{
       const r=el.getBoundingClientRect(),box=document.getElementById('stageList').getBoundingClientRect()
       return r.bottom>box.top&&r.top<box.bottom
-    }).every(el=>el.complete&&el.naturalWidth>=320&&el.src.includes("/cities/")))
+    }).every(el=>el.complete&&el.naturalWidth===576&&el.naturalHeight===324&&el.src.includes("/cities/")&&el.src.endsWith(".webp")))
     const broken=await page.locator('.stage').evaluateAll(cards=>cards.filter(card=>{
       const shot=card.querySelector('.stageShot').getBoundingClientRect()
       const box=card.getBoundingClientRect()

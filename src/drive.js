@@ -21,7 +21,7 @@ function paintMap(width,height,paint){
   return tex
 }
 
-async function loadImages(){
+export async function loadImages(){
   const loader=new T.TextureLoader()
   const [valley,trees,gravel,wood,grove,svg]=await Promise.all([
     loader.loadAsync('./valley.webp'), loader.loadAsync('./trees.webp'),
@@ -63,7 +63,7 @@ async function loadImages(){
   return {valley,trees,logo,environment,gravel,wood,grove}
 }
 
-function shadowMaker(){
+export function shadowMaker(){
   const shadow=paintMap(192,256,ctx=>{
     ctx.shadowColor='#000'
     ctx.shadowBlur=15

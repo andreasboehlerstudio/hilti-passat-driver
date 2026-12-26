@@ -159,7 +159,7 @@ const choices=stagesForMenu.map(leg=>{
   img.alt=''
   img.loading='lazy'
   img.decoding='async'
-  const photo='./cities/'+number.textContent+'.jpg'
+  const cityArt='./cities/'+number.textContent+'.webp'
   const preview='./previews/'+number.textContent+'.webp'
   shot.append(img,number)
   const copy=document.createElement('span')
@@ -169,16 +169,16 @@ const choices=stagesForMenu.map(leg=>{
   const scene=document.createElement('span')
   const route=region(leg.city)
   const subject=citySubjects[leg.index]
-  let photoAvailable=true
+  let artAvailable=true
   function renderImage(){
-    const usePhoto=mapView==='city'&&photoAvailable
-    const src=usePhoto?photo:preview
-    scene.textContent=usePhoto?subject:route.title
+    const useArt=mapView==='city'&&artAvailable
+    const src=useArt?cityArt:preview
+    scene.textContent=useArt?subject:route.title
     if(img.getAttribute('src')!==src)img.src=src
   }
   img.onerror=()=>{
-    if(img.getAttribute('src')!==photo)return
-    photoAvailable=false
+    if(img.getAttribute('src')!==cityArt)return
+    artAvailable=false
     renderImage()
   }
   renderMapImages.push(renderImage)
