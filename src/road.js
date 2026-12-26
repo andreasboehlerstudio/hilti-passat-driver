@@ -1,0 +1,246 @@
+import * as T from 'three'
+
+// Road coordinates use metres from the centre of lane one and metres ahead.
+// Work relative to the tangent at the player to keep floating point error small.
+export function alignment(distance) {
+  const phase = distance / 281 - 0.6
+  const bend = distance / 123 + 1.24
+  const grade = distance / 196 - 1.18
+  const heading = .12 * Math.cos(phase) + .051 * Math.cos(bend)
+  const elevation = .018 * Math.cos(grade)
+  const start = 33.72 * Math.sin(phase) + 6.273 * Math.sin(bend)
+  const level = 3.528 * Math.sin(grade)
+  return {
+    distance, heading, elevation,
+    x: z => 33.72 * Math.sin(phase + z / 281) + 6.273 * Math.sin(bend + z / 123) - start - heading * z,
+    y: z => 3.528 * Math.sin(grade + z / 196) - level - elevation * z,
+    yaw: z => .12 * Math.cos(phase + z / 281) + .051 * Math.cos(bend + z / 123) - heading,
+  }
+}
+
+function grainMap() {
+  const data = new Uint8Array(512 * 512)
+  let seed = 124
+  for (let i = 0; i < data.length; i++) {
+    seed = (1664525 * seed + 1013904223) >>> 0
+    data[i] = seed >>> 24
+  }
+  const map = new T.DataTexture(data, 512, 512, T.RedFormat)
+  map.wrapS = map.wrapT = T.RepeatWrapping
+  map.magFilter = T.LinearFilter
+  map.minFilter = T.LinearMipMapLinearFilter
+  map.generateMipmaps = true
+  map.anisotropy = 4
+  map.needsUpdate = true
+  return map
+}
+
+function roadSurface(gravel) {
+  return new T.ShaderMaterial({
+    uniforms: {
+      aggregate:{value:gravel}, bridge:{value:0}, gantry:{value:0}, grain: {value:grainMap()}, travel: {value:0}, playerX: {value:0}, flash: {value:0},
+    },
+    vertexShader: `
+      varying vec2 road;
+      void main() {
+        road = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.);
+      }`,
+    fragmentShader: `
+      uniform sampler2D grain, aggregate;
+      uniform float bridge, gantry;
+      uniform float travel, playerX, flash;
+      varying vec2 road;
+      float noiseAt(vec2 p) { return texture2D(grain, p).r - .5; }
+      float line(float d,float w) {
+        float aa = max(.001, .6*fwidth(d));
+        return 1. - smoothstep(w-aa,w+aa,abs(d));
+      }
+      void main() {
+        float x = road.x;
+        float z = road.y;
+        float s = z + travel;
+        vec2 p = vec2(x,s);
+        float grit = noiseAt(p * vec2(.159,.066)) + .44*noiseAt(p*.031);
+        float fine = noiseAt(p*vec2(.023,.002)) + noiseAt(p*.004)*.54;
+        float shade = sin(s*.055-x*.077)+.32*sin(s*.421-x*.68)+.17*noiseAt(p*.001);
+        float light = smoothstep(-1.06,-.41,shade);
+        float laneX = x < -3.25 ? -x - 6.50 : x;
+        float stripe = mod(laneX + 1.875,3.75)-1.875;
+        float distanceFromEdge = min(laneX+1.875,9.375-laneX);
+        float asphalt = min(laneX+2.64,11.94-laneX);
+        float tire = exp(-12.*pow(abs(abs(stripe)-.81),2.));
+        float shimmer = pow(max(0.,dot(normalize(vec3(x-playerX,2.5,z)),normalize(vec3(-.66,.25,1.)))),15.);
+        float dust = noiseAt(p*vec2(.006,.00032));
+        float rock = texture2D(aggregate,p*vec2(.26,.061)).g-.295;
+        float wear = texture2D(aggregate,p*vec2(.09,.004)).g-.295;
+        vec3 base = vec3(.323,.313,.309) + .056*grit + .036*fine + .021*dust+.57*rock+.23*wear;
+        float seam = abs(stripe)-1.51+.003*fine;
+        base -= .029 * line(seam,.024) + .025*line(seam+.077,.038);
+        base += .028*cos(stripe*1.67) - .032*tire;
+        base += (.054+.028*fine)*smoothstep(8.,210.,z);
+        base += vec3(.32,.204,.095) * shimmer * (.8+grit*.44);
+        base -= .07 * (1.-smoothstep(-.4,.4,distanceFromEdge));
+        base -= .023*line(stripe+.09+.016*fine,.014);
+        float atDash = abs(mod(s+3.,18.)-9.);
+        float dashes = line(atDash,3.);
+        float paint = max(line(distanceFromEdge,.094),line(abs(stripe)-1.875,.086)*dashes*step(.5,distanceFromEdge));
+        base = mix(base,vec3(.99,.967,.902)+.105*grit,paint*(.908+.09*fine+.316*rock));
+        if(asphalt < 0.) {
+          base = mix(vec3(.29,.284,.205),vec3(.438,.445,.194),smoothstep(.0,.8,-asphalt));
+          base += grit*.15 + fine*.1 + dust*.11 + .16*noiseAt(p*.00057);
+          base *= .66+.31*smoothstep(-.8,1.0,cos(x*1.23+s*.079)+.8*dust);
+        }
+        // Long, intermittent shadows across the surface from roadside vegetation.
+        base *= mix(vec3(.64,.721,.85),vec3(1.09,1.019,.977),light);
+        float pier = abs(z-bridge+3.7);
+        float steel = abs(z-gantry+11.);
+        float shadeMask = (1.-smoothstep(4.5,5.4,pier)) + (1.-smoothstep(1.3,1.8,steel)) * smoothstep(1.,3.,x);
+        base *= mix(vec3(1.),vec3(.54,.65,.76),clamp(shadeMask,0.,1.));
+        float rail = smoothstep(-2.01,-1.92,x)*(1.-smoothstep(-1.58,-1.47,x));
+        base *= 1.-.26*rail;
+        float beam = exp(-pow(abs((x-playerX)/(.65+.16*max(z,0.))),2.));
+        base += vec3(.42,.52,.62)*flash*beam*smoothstep(2.,6.,z)*(1.-smoothstep(8.,60.,z));
+        base = mix(base, vec3(.84,.777,.69),smoothstep(55.,554.,z));
+        gl_FragColor = sRGBTransferEOTF(vec4(base,1.));
+      }`,
+  })
+}
+
+const steps = 164
+const zs = Array.from({length:steps+1},(_,i)=>-14 + i*1.4 + .011*i*i)
+
+function strip(scene, section, material) {
+  const geometry = new T.BufferGeometry()
+  const count = (steps+1)*section.length
+  const position = new T.BufferAttribute(new Float32Array(count*3),3).setUsage(T.DynamicDrawUsage)
+  const uvs = [], colors = [], indices = []
+  for (let i=0; i<=steps; i++) {
+    for (let j=0; j<section.length; j++) {
+      const [x,,color] = section[j]
+      uvs.push(x,zs[i])
+      if (color) colors.push(...new T.Color(color).toArray())
+      const a=i*section.length+j, b=a+section.length
+      if (i<steps && j<section.length-1) indices.push(a,a+1,b,b,a+1,b+1)
+    }
+  }
+  geometry.setIndex(indices)
+  geometry.setAttribute('position',position)
+  geometry.setAttribute('uv',new T.Float32BufferAttribute(uvs,2))
+  if (colors.length) geometry.setAttribute('color',new T.Float32BufferAttribute(colors,3))
+  const mesh = new T.Mesh(geometry,material)
+  mesh.frustumCulled = false
+  scene.add(mesh)
+  return (centres, levels) => {
+    let v=0
+    for (let i=0;i<=steps;i++) {
+      for (const [x,y] of section) position.setXYZ(v++,centres[i]+x,levels[i]+y,-zs[i])
+    }
+    position.needsUpdate=true
+  }
+}
+
+export function instances(scene, geometry, material, count) {
+  const batch = new T.InstancedMesh(geometry,material,count)
+  batch.instanceMatrix.setUsage(T.DynamicDrawUsage)
+  batch.frustumCulled = false
+  scene.add(batch)
+  return batch
+}
+
+export function buildRoad(scene,gravel,wood) {
+  const surface=roadSurface(gravel)
+  const banks=[-1,1].map(side=>verge(scene,side,wood))
+  const road = strip(scene,[[-86,1.8],[-22,-.12],[-18,0],[12,0],[18,.28],[65,3.3]],surface)
+  const metal=new T.MeshBasicMaterial({vertexColors:true,side:T.DoubleSide})
+  const rails=[-2.69,-3.81,12.41,-18.91]
+  const barriers = rails.map(x=>{
+    const dir = (x === -2.69 || x===-18.91) ? 1 : -1
+    return strip(scene, [
+      [x,.38,0x443d33],[x+dir*.09,.44,0x9a9388],[x+dir*.09,.49,0x6a6561],
+      [x,.566,0x4e4b47],[x+dir*.09,.64,0xd1c4b5],[x+dir*.09,.7,0x88847e],
+      [x,.76,0xcac2b6],[x-dir*.092,.76,0xffe6c3],
+    ],metal)
+  })
+  const postMat=new T.MeshStandardMaterial({color:0x928e87,roughness:.65})
+  const posts=instances(scene,new T.BoxGeometry(.115,.82,.127),postMat,4*127)
+  const markers=instances(scene,new T.BoxGeometry(.13,.96,.095),new T.MeshBasicMaterial({color:0xfff8ec}),20)
+  const black=instances(scene,new T.BoxGeometry(.137,.24,.1),new T.MeshBasicMaterial({color:0x15181b}),20)
+  const reflect=instances(scene,new T.BoxGeometry(.053,.133,.107),new T.MeshBasicMaterial({color:0xfff6d5}),20)
+  const obj=new T.Object3D()
+  const centres=[],levels=[]
+  return (frame,run)=>{
+    surface.uniforms.travel.value=frame.distance%18000
+    surface.uniforms.bridge.value=(1420-frame.distance%1035)%1035-27
+    surface.uniforms.gantry.value=97+Math.floor((frame.distance+530)/615)*615-frame.distance
+    for(const bank of banks)bank(frame)
+    surface.uniforms.flash.value=run.flash
+    surface.uniforms.playerX.value=run.x
+    for (let i=0;i<=steps;i++) {
+      centres[i]=frame.x(zs[i])
+      levels[i]=frame.y(zs[i])
+    }
+    road(centres,levels)
+    for (const barrier of barriers) barrier(centres,levels)
+    let id=0
+    for (let n=0;n<127;n++) {
+      const z=4*n-5-frame.distance%4
+      const x=frame.x(z), level=frame.y(z)
+      for (const edge of rails) {
+        obj.position.set(x+edge,level+.36,-z)
+        obj.updateMatrix()
+        posts.setMatrixAt(id++,obj.matrix)
+      }
+    }
+    for (let i=0;i<20;i++) {
+      const z=50*Math.floor(i/2)+16-frame.distance%50
+      const offset=i%2===0 ? -2.64 : 12.38
+      obj.position.set(frame.x(z)+offset,frame.y(z)+.61,-z)
+      obj.updateMatrix()
+      markers.setMatrixAt(i,obj.matrix)
+      obj.position.y+=.33
+      obj.updateMatrix()
+      black.setMatrixAt(i,obj.matrix)
+      reflect.setMatrixAt(i,obj.matrix)
+    }
+    for(const batch of [posts,markers,black,reflect]) batch.instanceMatrix.needsUpdate=true
+  }
+}
+
+// Follow the same centreline as the carriageway. The bank eases down
+// into the fields in open sections and rises into woodland in cuttings.
+function verge(scene,side,wood) {
+  const geo=new T.BufferGeometry()
+  const positions=new T.BufferAttribute(new Float32Array(zs.length*12),3).setUsage(T.DynamicDrawUsage)
+  const uv=new T.BufferAttribute(new Float32Array(zs.length*8),2).setUsage(T.DynamicDrawUsage)
+  const indices=[]
+  for(let i=0;i<steps;i++){
+    for(let j=0;j<3;j++){
+      const n=i*4+j
+      indices.push(n,n+4,n+1,n+1,n+4,n+5)
+    }
+  }
+  geo.setAttribute('position',positions)
+  geo.setAttribute('uv',uv)
+  geo.setIndex(indices)
+  const mesh=new T.Mesh(geo,new T.MeshBasicMaterial({map:wood,side:T.DoubleSide,color:0xdfdbcb}))
+  mesh.frustumCulled=false
+  scene.add(mesh)
+  const edge=side>0?12.85:19.38
+  const offsets=[0,3,7,10]
+  const heights=[0,.23,.69,1]
+  return frame=>{
+    for (let i=0;i<zs.length;i++){
+      const z=zs[i], s=frame.distance+z
+      const forest=.52+.36*Math.sin(s*.013+side)+.17*Math.sin(s*.033)
+      const hill=.48+Math.max(0,forest)*(3.45+1.65*Math.sin(s*.102)+.36*Math.cos(s*.46))
+      const x=frame.x(z), level=frame.y(z)
+      for(let j=0;j<4;j++){
+        const span=edge+offsets[j]+(j===0?0:1.55*Math.cos(s*.053))
+        positions.setXYZ(i*4+j,x+side*span,level-.12+heights[j]*hill,-z)
+        uv.setXY(i*4+j,(frame.distance%56+z)/28,heights[j]*.94)
+      }
+    }
+    positions.needsUpdate=uv.needsUpdate=true
+  }
+}

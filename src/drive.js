@@ -1,0 +1,220 @@
+import * as T from 'three'
+import {makeLens} from './optics.js'
+import { createPassat, updatePassat } from './passat.js'
+import { createTrafficVehicle, signalVehicle } from './traffic.js'
+import { buildRoad, alignment } from './road.js'
+import { landscape } from './landscape.js'
+
+function paintMap(width,height,paint){
+  const element=document.createElement('canvas')
+  element.width=width
+  element.height=height
+  paint(element.getContext('2d'))
+  const tex=new T.CanvasTexture(element)
+  tex.colorSpace=T.SRGBColorSpace
+  tex.anisotropy=4
+  return tex
+}
+
+async function loadImages(){
+  const loader=new T.TextureLoader()
+  const [valley,trees,gravel,wood,svg]=await Promise.all([
+    loader.loadAsync('./valley.webp'), loader.loadAsync('./trees.webp'),
+    loader.loadAsync('./asphalt.webp'),loader.loadAsync('./forest.webp'),
+    fetch('./hilti.svg').then(response=>response.text()),
+  ])
+  trees.colorSpace=valley.colorSpace=T.SRGBColorSpace
+  const path=new DOMParser().parseFromString(svg,'image/svg+xml').querySelector('path')
+  const logo=paintMap(1050,150,ctx=>{
+    ctx.scale(2.5,2.5)
+    ctx.translate(-31,-26.7)
+    ctx.fillStyle='white'
+    ctx.fill(new Path2D(path.getAttribute('d')))
+  })
+  const environment=paintMap(2048,1024,ctx=>{
+    ctx.fillStyle='#809aba'
+    ctx.fillRect(0,0,2048,1024)
+    ctx.drawImage(valley.image,0,190,2048,405)
+    ctx.fillStyle='#463731'
+    ctx.fillRect(0,595,2048,429)
+    for(let i=0;i<60;i++){
+      const n=(i*173)%2048
+      const h=65+Math.cos(i*25.39)*43
+      ctx.fillStyle='#25241e'
+      ctx.beginPath()
+      ctx.ellipse(n,553,36,h*.64,0,0,Math.PI*2)
+      ctx.fill()
+    }
+  })
+  environment.mapping=T.EquirectangularReflectionMapping
+  gravel.wrapS=gravel.wrapT=T.RepeatWrapping
+  gravel.anisotropy=8
+  wood.wrapS=T.MirroredRepeatWrapping
+  wood.anisotropy=4
+  wood.colorSpace=T.SRGBColorSpace
+  return {valley,trees,logo,environment,gravel,wood}
+}
+
+function shadowMaker(){
+  const shadow=paintMap(192,256,ctx=>{
+    ctx.shadowColor='#000'
+    ctx.shadowBlur=15
+    ctx.fillStyle='black'
+    ctx.beginPath()
+    ctx.roundRect(25,21,142,214,21)
+    ctx.fill()
+  })
+  const contact=new T.MeshBasicMaterial({map:shadow,transparent:true,opacity:.83,depthWrite:false})
+  const cast=contact.clone()
+  cast.opacity=.38
+  cast.color.setHex(0x171420)
+  const plane=new T.PlaneGeometry(1,1)
+  return (group,w,l)=>{
+    for (const mat of [contact,cast]) {
+      const mesh=new T.Mesh(plane,mat)
+      const long=mat===cast
+      mesh.scale.set(w*(long?2.16:1.41),l*(long?1.76:1.13),1)
+      mesh.rotation.order='YXZ'
+      mesh.rotation.x=-Math.PI/2
+      mesh.rotation.y=long?.38:0
+      mesh.position.set(long?1.12:0,.031,long?1.83:-.16)
+      mesh.renderOrder=long?1:2
+      group.add(mesh)
+    }
+  }
+}
+
+const paint = [0x414c5b,0xb7bdc1,0x26334a,0xeee9da,0x252326,0x476474,0x706459,0x852224,0x9799a0]
+const exotic = [0xff990d,0xc41b13,0x227ab4,0xe5d61c]
+
+function vehicles(scene, addShadow) {
+  const available=new Map()
+  const visible=new Map()
+  const oncoming=[]
+  function make(kind,color,width,length){
+    const model=createTrafficVehicle(kind,color)
+    addShadow(model,width,length)
+    scene.add(model)
+    return model
+  }
+  for(let i=0;i<16;i++){
+    const truck=i%6===5
+    oncoming.push(make(truck?'truck':'car',paint[i%paint.length],truck?2.55:1.86,truck?16.4:4.6))
+  }
+  return (frame,run)=>{
+    for(const [id,obj] of visible){
+      if(run.cars.some(c=>c.id===id && c.z> -13 && c.z<412))continue
+      obj.visible=false
+      available.get(obj.userData.key).push(obj)
+      visible.delete(id)
+    }
+    for(const car of run.cars){
+      if(car.z<= -13 || car.z>=412)continue
+      let obj=visible.get(car.id)
+      if(!obj){
+        const palette=['sport','formula'].includes(car.kind)?exotic:paint
+        const color=car.kind==='truck'?0xe9e6d9:palette[(car.id-1)%palette.length]
+        const key=car.kind+color
+        if(!available.has(key))available.set(key,[])
+        obj=available.get(key).pop() || make(car.kind,color,car.width,car.length)
+        obj.userData.key=key
+        obj.visible=true
+        visible.set(car.id,obj)
+      }
+      obj.position.set(car.x+frame.x(car.z),frame.y(car.z),-car.z)
+      const turning=car.blink?.095*Math.sin(Math.PI*car.x/3.75):0
+      obj.rotation.y=-frame.yaw(car.z)-turning
+      signalVehicle(obj,car.blink&&car.merge%32<19)
+    }
+    for(const [i,obj] of oncoming.entries()){
+      const z= (504 + 31.5*i+28-(run.distance+run.tick*.52)%504)%504-13
+      const x=i%6===5?-14:i%3===0?-6.5:-10.25
+      obj.position.set(frame.x(z)+x,frame.y(z),-z)
+      obj.rotation.y=Math.PI-frame.yaw(z)
+      obj.visible=z<330
+    }
+  }
+}
+
+export async function createDrive(canvas) {
+  const renderer=new T.WebGLRenderer({canvas,antialias:false,alpha:false,powerPreference:'high-performance'})
+  const lens=makeLens(renderer)
+  const camera=new T.PerspectiveCamera(43,1,.12,645)
+  const scene=new T.Scene()
+  const {valley,trees,logo,environment,gravel,wood}=await loadImages()
+  scene.environment=environment
+  scene.environmentIntensity=.78
+  scene.fog=new T.FogExp2(0xab9c89,.00283)
+  const sun=new T.DirectionalLight(0xffdfae,3.55)
+  sun.position.set(-12,6,-14)
+  const hemi=new T.HemisphereLight(0xf4f3ff,0xa48a81,1.31)
+  scene.add(sun,hemi)
+  const bounce=new T.DirectionalLight(0xfff0e2,.71)
+  bounce.position.set(6,4,8)
+  scene.add(bounce)
+  const light=new T.SpotLight(0xdbf4ff,0,130,.235,.63,1.22)
+  scene.add(light,light.target)
+  const addShadow=shadowMaker()
+  const player=createPassat(logo,trees,valley)
+  addShadow(player,1.86,4.92)
+  scene.add(player)
+  const road=buildRoad(scene,gravel,wood)
+  const scenery=landscape(scene,valley,trees)
+  const cars=vehicles(scene,addShadow)
+  let follow=0, previous=0, roll=0
+  let scale=Math.min(1.65,window.devicePixelRatio)
+  function resize(){
+    camera.aspect=innerWidth/innerHeight
+    renderer.setPixelRatio(Math.min(scale,Math.sqrt(2950000/(innerWidth*innerHeight))))
+    renderer.setSize(innerWidth,innerHeight,false)
+  }
+  window.addEventListener('resize',resize)
+  resize()
+
+  let measured=0, frames=0
+  return (run,brake,dt=1/60)=>{
+    if(run.tick===0) {
+      previous=follow=run.x
+      roll=0
+      measured=frames=0
+    }
+    if (dt>0&&dt<.2) {
+      measured+=dt
+      frames++
+      if(frames===65) {
+        if(measured>1.8 && scale>.8) {
+          scale=Math.max(.78,scale*.79)
+          resize()
+        }
+        measured=frames=0
+      }
+    }
+    const frame=alignment(run.distance)
+    road(frame,run)
+    cars(frame,run)
+    const lean = Math.min(1,Math.max(-1,(run.x-previous)/Math.max(.001,dt)/12))
+    follow = T.MathUtils.damp(follow,run.x,10,dt)
+    roll = T.MathUtils.damp(roll,lean,13,dt)
+    previous=run.x
+    player.position.x=run.x
+    player.rotation.y=-roll*.102
+    player.rotation.z=-roll*.037
+    player.position.y=.003*Math.sin(run.distance*.85)
+    updatePassat(player,brake,run.distance,run.flash)
+    light.position.set(run.x,.72,-2)
+    light.target.position.set(run.x,.52,-50)
+    light.intensity=run.flash*1200
+    const underBridge=Math.abs(517.5-((run.distance+159.5)%1035))<7
+    sun.intensity=underBridge?.32:3.45+Math.sin(run.distance*.055)*.62
+    hemi.intensity=underBridge?.69:1.31
+    const boost=T.MathUtils.clamp((run.speed-204)/261,0,1)
+    const narrow=Math.max(0,1.37-camera.aspect)
+    camera.fov=43+boost*6.2+narrow*23
+    camera.updateProjectionMatrix()
+    camera.position.set(follow*.64+run.x*.36,2.29+.18*boost+narrow*.87,7.01+1.48*narrow)
+    camera.rotation.order='YXZ'
+    camera.rotation.set(-(.141+narrow*.064), (follow-run.x)*.052-frame.yaw(38)*.36, -roll*.017)
+    scenery(frame,camera)
+    lens(scene,camera,frame,run.speed)
+  }
+}

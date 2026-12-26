@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="theme-color" content="#100e0e">
+  <title>HILTI Passat Driver · Andreas Boehler Studio</title>
+  <link rel="icon" href="./hilti.svg">
+  <link rel="preload" href="./menu.webp" as="image">
+  <link rel="stylesheet" href="/src/style.css">
+</head>
+<body data-screen="intro">
+  <svg aria-hidden="true" class="icons" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="go" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+    <symbol id="cup" viewBox="0 0 24 24"><path d="M6 3h12v5c0 5-2 8-6 8S6 13 6 8zM6 5H2c0 5 1 7 5 7m11-7h4c0 5-1 7-5 7m-5 4v5m-5 0h10"/></symbol>
+    <symbol id="volume" viewBox="0 0 24 24"><path d="M3 9v6h4l5 4V5L7 9zM16 8q4 4 0 8m3-11q7 7 0 14"/></symbol>
+    <symbol id="muted" viewBox="0 0 24 24"><path d="M3 9v6h4l5 4V5L7 9zM16 9l6 6m0-6-6 6"/></symbol>
+    <symbol id="full" viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6"/></symbol>
+    <symbol id="headlight" viewBox="0 0 32 22"><path d="M14 2q-3 9 0 18c11 0 16-3 16-9S25 2 14 2ZM1 3h8M1 8h7M1 13h7M1 18h8"/></symbol>
+    <symbol id="pause" viewBox="0 0 24 24"><path stroke-width="4" d="M8 4v16M16 4v16"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="m5 5 14 14m0-14L5 19"/></symbol>
+    <symbol id="keyboard" viewBox="0 0 24 24"><rect x="1" y="5" width="22" height="14" rx="2"/><path d="M5 9h.1m3.4 0h.1m3.4 0h.1m3.4 0h.1m3.4 0h.1M5 12h.1m3.4 0h.1m3.4 0h.1m3.4 0h.1m3.4 0h.1M8 15.4h8"/></symbol>
+  </svg>
+  <canvas id="world" aria-label="Autobahn mit rotem HILTI-Passat"></canvas>
+  <div id="cover"></div>
+  <div id="intro"><img src="./studio.png" alt="Andreas Boehler Studio"></div>
+  <div id="tools">
+    <button class="icon" id="sound" aria-label="Ton ausschalten"><svg><use href="#volume"/></svg></button>
+    <button class="icon" id="fullscreen" aria-label="Vollbild"><svg><use href="#full"/></svg></button>
+    <button class="icon" id="pauseGame" aria-label="Pause"><svg><use href="#pause"/></svg></button>
+  </div>
+  <main id="menu">
+    <img class="studio" src="./studio.png" alt="Andreas Boehler Studio">
+    <div class="menu-main">
+      <h1><img src="./hilti.svg" alt="HILTI"><span>Passat</span><span>Driver<i></i></span></h1>
+      <button class="primary" id="start"><span>Fahrt starten</span><svg><use href="#go"/></svg></button>
+      <div class="subnav">
+        <button id="ranking"><svg><use href="#cup"/></svg>Rangliste</button>
+        <button id="rules"><svg><use href="#keyboard"/></svg>Spielhilfe</button>
+      </div>
+    </div>
+    <footer><span class="route">A 5</span> Richtung Freiburg <b></b> <span id="record">Endlosfahrt</span></footer>
+  </main>
+
+  <div id="hud">
+    <div class="score">
+      <small>Punkte</small>
+      <div><strong id="points">0</strong><em id="combo">×1</em></div>
+      <span id="bonus"></span>
+    </div>
+    <div id="notice"></div>
+    <div id="flashInfo"><svg viewBox="0 0 32 22"><use href="#headlight"/></svg><span><kbd>Leertaste</kbd> Lichthupe</span></div>
+    <div id="dial"><svg viewBox="0 0 240 240" id="arc"></svg><strong id="speed">204</strong><small>km/h</small></div>
+    <div id="touch">
+      <button data-key="1" aria-label="Links">‹</button><button data-key="2" aria-label="Rechts">›</button>
+      <button data-key="8">Bremse</button><button data-key="4">Gas</button>
+      <button data-key="16" aria-label="Lichthupe"><svg viewBox="0 0 32 22"><use href="#headlight"/></svg></button>
+    </div>
+  </div>
+  <div id="impact"></div>
+  <div id="overlay" hidden>
+    <section class="panel" role="dialog" aria-modal="true" aria-labelledby="heading">
+      <button id="dismiss" class="icon" aria-label="Schließen"><svg><use href="#close"/></svg></button>
+      <h2 id="heading"></h2>
+      <div id="help" hidden>
+        <p>Bleib links und halte mindestens <b>180 km/h</b>. Nur dort sammelst du Punkte. Nach zwei Sekunden unter 180 verlierst du auf jeder Spur 600 Punkte pro Sekunde.</p>
+        <p>Leuchtet das blaue Fernlichtsymbol, kannst du den Vordermann wegblinken. Sein Blinker bestätigt das Manöver. Ist die Mitte belegt, bremse, bis er Platz hat.</p>
+        <div class="keys">
+          <div><span>Spur wechseln</span><b>← → &nbsp; / &nbsp; A D</b></div>
+          <div><span>Vollgas / Bremsen</span><b>↑ ↓ &nbsp; / &nbsp; W S</b></div>
+          <div><span>Lichthupe</span><b>Leertaste</b></div>
+          <div><span>Pause</span><b>Esc</b></div>
+        </div>
+        <p>Der Passat beschleunigt von selbst. Jedes erfolgreiche Freiblinken erhöht deinen Multiplikator bis ×8. Eine Kollision beendet die Fahrt.</p>
+      </div>
+      <div id="board" hidden>
+        <div class="board-top">Online · Top 30<button id="reload">Aktualisieren</button></div>
+        <div id="rows" aria-live="polite"></div>
+        <p>Deine beste bestätigte Fahrt pro GitHub-Konto zählt. Nach jeder Fahrt kannst du dein Ergebnis einreichen.</p>
+      </div>
+      <div id="stats" hidden>
+        <small id="scoreLabel">Punkte</small>
+        <strong id="result"></strong>
+        <div id="numbers"></div>
+        <a id="send" target="_blank" rel="noopener"><svg><use href="#cup"/></svg>Highscore einreichen ↗</a>
+        <p id="sendHint"></p>
+        <textarea id="replay" readonly hidden aria-label="Daten der Fahrt"></textarea>
+      </div>
+      <p id="error" hidden></p>
+      <button class="primary" id="confirm"><span>Weiter</span><svg><use href="#go"/></svg></button>
+      <button id="home">Hauptmenü</button>
+    </section>
+  </div>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
