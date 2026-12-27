@@ -196,5 +196,20 @@ try{
   console.log('Voice playback:',voices)
   if(voices.length!==2||voices.some(v=>v.screen!=='end'||v.value!==voices[0].value))throw Error('Expected exactly one score line and one matching replay')
 
+  // Test a real restart without refreshing or reopening the map. Count from
+  // the user input, independently of browser automation and locator latency.
+  const finalScore=await page.locator('#result').textContent()
+  await page.evaluate(()=>{
+    document.querySelector('#confirm').addEventListener('click',()=>{
+      const start=performance.now()
+      requestAnimationFrame(()=>{window.retryTime=performance.now()-start})
+    },{capture:true,once:true})
+  })
+  await tap('#confirm')
+  await page.locator('#hud').waitFor()
+  await page.waitForFunction(()=>window.retryTime!==undefined)
+  console.log('Retry until next frame (ms)',Math.round(await page.evaluate(()=>window.retryTime)))
+  if(await page.locator('#personalBest').textContent()!==finalScore)throw Error('Missing personal best')
+  if(await page.locator('#driveTime').textContent()!=='0:00')throw Error('Clock not reset')
   if(errors.length)process.exitCode=1
 }finally{await browser.close();await dev?.close()}

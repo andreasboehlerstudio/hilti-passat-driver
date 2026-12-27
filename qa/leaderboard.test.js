@@ -23,16 +23,16 @@ function run(seed, activeTicks, frequentChanges=false) {
 }
 
 test('replays use the same compact data as the server, including long drives',()=>{
-  assert.equal(run(123,0),'HPD3.123.300.3962.')
+  assert.equal(run(123,0),'HPD4.123.300.3962.')
   const long=run(719,6800,true)
   assert.ok(long.length>6000)
-  assert.match(long,/^HPD3\.719\.\d+\.\d+\.[\w-]+$/)
+  assert.match(long,/^HPD4\.719\.\d+\.\d+\.[\w-]+$/)
 })
 
-test('HPD3 keeps the HPD2 six-bit encoding, including long tick deltas',()=>{
+test('HPD4 keeps the HPD2 six-bit encoding, including long tick deltas',()=>{
   const state={tick:300,score:42n}
   const replay=buildReplay(1,[[0,32],[1,63],[2,0],[128,32]],state)
-  assert.equal(replay,'HPD3.1.300.42.IH9AoD8')
+  assert.equal(replay,'HPD4.1.300.42.IH9AoD8')
   for(const mask of [-1,64,1.5])assert.throws(()=>buildReplay(1,[[0,mask]],state),RangeError)
 })
 

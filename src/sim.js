@@ -62,7 +62,7 @@ function smooth(t) {
 function drive(s, mask) {
   if (mask & BRAKE) s.speed = Math.max(105, s.speed - 56 / HZ)
   else if (mask & GAS) s.speed = Math.min(465, s.speed + 10 / HZ)
-  else if (s.speed < 438) s.speed = Math.min(438, s.speed + 4 / HZ)
+  else if (s.speed < 438) s.speed = Math.min(438, s.speed + (s.tick < 30 * HZ ? 4 : 6) / HZ)
   else s.speed = Math.max(438, s.speed - 2 / HZ)
   s.bestSpeed = Math.max(s.bestSpeed, s.speed)
   s.distance += s.speed / KMH_PER_METRE_PER_TICK
@@ -179,14 +179,26 @@ function lights(s, mask, target) {
   if (++s.indicatorTicks >= BLINK_DELAY && openGap(s, target, 1, 0)) signal(s, target, false)
 }
 
-// Only simulation ticks count. Pausing, route choice and distance travelled
-// cannot change the pressure curve. Cap the density for late mobile runs.
+// Ramp through six phases, including a ten-second warm-up.
+// Only active simulation time matters, never the chosen route or frame rate.
+export function trafficPressure(tick) {
+  const t = tick / HZ
+  if (t <= 10) return 0
+  if (t <= 30) return (t - 10) * .008
+  if (t <= 60) return .16 + (t - 30) * (.34 / 30)
+  if (t <= 90) return .5 + (t - 60) / 120
+  if (t <= 120) return .75 + (t - 90) / 200
+  if (t <= 180) return .9 + (t - 120) / 600
+  return 1
+}
+
+// Leave room in the mobile pool for a truck and a two-car block.
 function spawn(s, fast, right) {
   if (s.cars.length >= 18) return
-  const pressure = Math.min(1, Math.max(0, (s.tick / HZ - 30) / 210))
+  const pressure = trafficPressure(s.tick)
   if (!right || right.z < 360) {
-    const truck = random(s) < 0.42
-    const z = (right?.z ?? 350) + (82 - 34 * pressure) + random(s) * (65 - 27 * pressure)
+    const truck = random(s) < .36 + .20 * pressure
+    const z = (right?.z ?? 350) + (82 - 42 * pressure) + random(s) * (65 - 35 * pressure)
     addCar(s, 2, z, truck ? 88 : 95 + random(s) * 26, truck ? 'truck' : 'car')
   }
   if (fast && fast.z >= 370) return
@@ -200,7 +212,7 @@ function spawn(s, fast, right) {
     addCar(s, 0, 435, (formula ? 253 : 210) + random(s) * 30, s.lastExotic)
     return
   }
-  if (s.tick > 30 * HZ && s.distance >= s.nextPair && fast?.lane !== 0) {
+  if (s.tick >= 30 * HZ && s.distance >= s.nextPair && fast?.lane !== 0) {
     // The pair is initially side by side. Only the targeted driver
     // attempts to pull clear, and still has to wait for a real opening.
     // Don't hide the pair behind a rapidly closing sports car.
@@ -208,16 +220,21 @@ function spawn(s, fast, right) {
     const z = (fast?.z ?? 350) + 190
     const lead = addCar(s, 0, z, 139 + random(s) * 18)
     lead.boxed = true
-    lead.reaction = 184
+    // Early pairs can be cleared with a quick flash. Later pairs need
+    // both a signal and enough braking distance before the gap opens.
+    lead.reaction = Math.round(131 + 98 * pressure)
     addCar(s, 1, z + 2, lead.speed)
-    s.nextPair = s.distance + 1900 - 750 * pressure + random(s) * (950 - 350 * pressure)
+    s.nextPair = s.distance + 1700 - 850 * pressure + random(s) * (860 - 380 * pressure)
     return
   }
-  const lane = fast?.lane === 0 && random(s) < 0.68 ? 1 : 0
+  // A fast exotic runs down the next vehicle very quickly. Give beginners
+  // a clear view of that vehicle before asking for a second flash.
+  const behindExotic = (fast?.kind === 'sport' || fast?.kind === 'formula') && s.tick < 60 * HZ
+  const lane = fast?.lane === 0 && (behindExotic || random(s) < .68 - .12 * pressure) ? 1 : 0
   // Leave a response window once the pair has actually cleared the lane.
   const front = fast?.z ?? 350
   const behindPair = s.cars.some(c => c.boxed && c.z > front - 25)
-  const z = front + (93 - 37 * pressure) + random(s) * (52 - 22 * pressure) + (behindPair ? 95 : 0)
+  const z = front + (93 - 42 * pressure) + random(s) * (52 - 26 * pressure) + (behindPair ? 95 : behindExotic ? 114 : 0)
   addCar(s, lane, z, (lane === 0 ? 136 : 112) + random(s) * 31)
 }
 

@@ -26,6 +26,7 @@ export class DriverVoice {
     this.enabled = true
     this.cache = new Map()
     this.unplayed = new Map()
+    this.rankVisits = new Map()
     this.active = null
   }
 
@@ -97,10 +98,17 @@ export class DriverVoice {
 
   // The result screen owns playback. Its caption and replay always refer to
   // the exact same line, even with muted sound or a failed audio download.
-  finish(run, record) {
+  finish(run, record, rank) {
     if (!run || run !== this.run) return null
     if (this.line) return this.line
-    const pool = record && !this.peak ? best : response(this.peak, this.peakFlashes)
+    let pool = record && !this.peak ? best : response(this.peak, this.peakFlashes)
+    // The first two results at a grade get its two dedicated lines. On
+    // repeated runs, keep occasional traffic reactions between promotions.
+    if (rank) {
+      const visits = (this.rankVisits.get(rank.level) || 0) + 1
+      this.rankVisits.set(rank.level, visits)
+      if (record || visits % 3 || !this.peak) pool = rank.lines
+    }
     // Exhaust each pool before cycling, avoiding repeats across its boundary.
     let remaining = this.unplayed.get(pool)
     if (!remaining?.length) {

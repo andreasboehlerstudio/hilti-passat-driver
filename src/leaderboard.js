@@ -1,6 +1,6 @@
 const API = import.meta.env?.DEV ? 'http://127.0.0.1:8787/scores' : 'https://hpd-rangliste.wardrobedraft-service.workers.dev/scores'
 
-// HPD3 changes the difficulty rules but keeps HPD2’s six-bit input masks
+// HPD4 changes only the difficulty curve. HPD2–4 share six-bit input masks
 // and variable-length tick deltas.
 // Most button releases take one byte. Pauses need no special handling.
 function pack(inputs) {
@@ -20,7 +20,7 @@ function pack(inputs) {
 }
 
 export function buildReplay(seed,inputs,state) {
-  return ['HPD3', seed >>> 0, state.tick, state.score, pack(inputs)].join('.')
+  return ['HPD4', seed >>> 0, state.tick, state.score, pack(inputs)].join('.')
 }
 
 let cache, pending

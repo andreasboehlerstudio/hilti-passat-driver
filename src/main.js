@@ -1,4 +1,5 @@
 import { createRun, step, LEFT, RIGHT, GAS, BRAKE, FLASH, BLINK, HZ } from './sim.js'
+import { rankAt, ranks } from './ranks.js'
 import { DriverVoice } from './voice.js'
 import comments from '../scripts/lines.json'
 import { DriveAudio } from './audio.js'
@@ -358,6 +359,37 @@ el('fullscreen').onclick=async()=>{
   }
 }
 
+// The grade timeline is built once. While driving only the caption changes,
+// at most once per second, independently of the 3D render rate.
+for(const {title,seconds} of ranks.slice(1)){
+  const item=document.createElement('li')
+  const time=document.createElement('strong')
+  time.textContent=rankAt(seconds*HZ).time
+  item.append(time,title)
+  el('rankList').append(item)
+}
+let lastSecond=-1
+function updateTime(){
+  const second=Math.floor(run.tick/HZ)
+  if(second===lastSecond)return
+  lastSecond=second
+  const {time,rank}=rankAt(run.tick)
+  el('driveTime').textContent=time
+  el('driveTime').title=rank.title
+}
+function showRank(result){
+  const {rank,next,remaining,progress,time}=result
+  const card=el('promotion')
+  card.dataset.level=rank.level
+  el('driveDuration').textContent=time
+  el('rankName').textContent=rank.title
+  el('rankIndex').textContent=rank.level+' / '+(ranks.length-1)
+  el('rankProgress').style.transform='scaleX('+progress+')'
+  el('rankNext').textContent=next
+    ? 'Noch '+remaining+' Sek. bis '+next.title
+    : 'Höchster Dienstgrad erreicht'
+}
+
 function finish(){
   show('crash')
   audio.crash()
@@ -366,8 +398,11 @@ function finish(){
     best=run.score
     saveLocal('best',String(best))
   }
-  el('scoreLabel').textContent=record?'Neuer persönlicher Rekord':'Punkte'
+  const result=rankAt(run.tick)
+  showRank(result)
+  el('scoreLabel').textContent=record?'Neuer Rekord':'Punkte'
   el('result').textContent=points.format(run.score)
+  el('result').classList.toggle('wide',run.score>=10000000n)
   const stats=[['Strecke',km(run.distance)],['Spitze',Math.round(run.bestSpeed)+' km/h'],['Überholt',points.format(run.overtakeCount)]]
   el('numbers').replaceChildren()
   for(const [title,value] of stats){
@@ -383,16 +418,16 @@ function finish(){
   el('openBoard').hidden=true
   el('send').disabled=false
   el('nickname').disabled=false
-  el('sendHint').textContent='Ohne Konto · Dein Spitzname und die Fahrwerte sind öffentlich. Die Fahrt wird geprüft.'
+  el('sendHint').textContent='Ohne Konto · Spitzname und Fahrwerte sind öffentlich.'
   setTimeout(()=>{
     show('end')
-    const line=voice.finish(run,record)
+    const line=voice.finish(run,record,result.rank)
     el('driverRemark').textContent='„'+comments[line]+'“'
     el('patience').textContent=['Im Zeitplan','Ungeduldig','Genervt','Auf 180'][voice.peak]
     el('verdict').dataset.level=voice.peak
     el('verdict').hidden=!quips
     el('hearAgain').hidden=!sound
-  },470)
+  },300)
 }
 
 let replay, submission=0
@@ -491,6 +526,7 @@ function hud(){
     previousRoute=key
   }
   el('progress').style.transform='scaleX('+target.progress+')'
+  updateTime()
   el('points').textContent=points.format(run.score)
   el('combo').textContent='×'+run.combo
   el('speed').textContent=Math.round(run.speed)
@@ -571,22 +607,27 @@ function prepare(){
 async function start(){
   const origin=screen,session=mapSession
   if((origin!=='end'&&!(origin==='maps'&&startOnSelect))||el('start').disabled)return
+  voice.pause()
   audio.enable(sound)
   el('start').disabled=true
   if(origin==='maps')el('mapHint').textContent='Motor startet …'
   try{
-    await prepare()
+    if(!draw)await prepare()
     if(screen!==origin||session!==mapSession)return
     submission++
     seed=crypto.getRandomValues(new Uint32Array(1))[0]
     draw.setStage(stage.start)
     run=createRun(seed)
+    lastSecond=-1
+    el('personalBest').textContent=best?points.format(best):'–'
     inputs=[]
     lastMask=remainder=0
     hud()
-    draw(run,false,0)
-    resume()
     voice.start(run)
+    // The restart reuses the loaded scene. Let the next animation frame
+    // render once, avoiding a second synchronous WebGL draw on a tap.
+    if(origin==='maps')draw(run,false,0)
+    resume()
   }catch(error){
     console.error(error)
     el('error').textContent='Die 3D-Ansicht konnte nicht starten. Prüfe, ob WebGL 2 und die Hardwarebeschleunigung im Browser verfügbar sind.'
@@ -622,7 +663,7 @@ window.addEventListener('keydown',event=>{
       event.preventDefault()
       openGallery(true,true)
     }else if(event.code==='Enter'&&screen==='paused')resume()
-    else if(event.code==='Enter'&&screen==='end')start()
+    else if((event.code==='Enter'||event.code==='KeyR')&&screen==='end')start()
   }
 })
 window.addEventListener('keyup',event=>controls.delete(event.code))

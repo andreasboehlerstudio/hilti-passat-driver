@@ -542,59 +542,139 @@ body:not([data-screen="menu"]) #graphics{display:none}
 #hearAgain{display:grid;place-items:center;flex:none;width:40px;height:40px;background:#ffffff0d;border:1px solid #fff4;border-radius:50%;touch-action:manipulation}
 #hearAgain:hover{background:#ffffff24}
 #hearAgain svg{width:20px;height:20px}
-[data-screen="end"] #numbers{padding:10px 0 14px;margin:0;border-bottom:0}
-[data-screen="end"] .panel .primary{margin-top:12px}
-@media (max-height:730px){
-  [data-screen="end"] .panel{padding-block:14px}
-  [data-screen="end"] h2{margin-bottom:10px}
-  [data-screen="end"] #home{margin-top:5px}
-  #verdict{margin-bottom:10px}
+
+/* Time and personal record share a stable, single-line HUD slot. */
+#pace{display:flex;align-items:center;gap:.32em;font:700 clamp(12px,1.08vw,19px)/1.15 Barlow,sans-serif;
+  color:#fff;font-variant-numeric:tabular-nums;margin-top:3px;white-space:nowrap}
+#driveTime{padding-right:.55em;margin-right:.25em;border-right:1px solid #ffffff85}
+#pace svg{width:1.04em;height:1.04em;color:#ffe1a0}
+#bonus{top:105%;white-space:nowrap}
+#rankGuide{border-block:1px solid #ffffff2e;padding:10px 0}
+#rankGuide summary{cursor:pointer;font-weight:700}
+#rankList{padding:0;margin:8px 0 0;list-style:none;color:#ececef;font-size:14px}
+#rankList li{display:flex;gap:12px;padding:4px 0}
+#rankList strong{color:#ffd697;font-variant-numeric:tabular-nums}
+@media (max-width:720px) and (orientation:portrait){
+  #pace{font-size:11px}
+  .touch #bonus{left:auto;right:0;top:-2px;font-size:11px}
+}
+@media (max-width:420px) and (orientation:portrait){
+  .touch .score>div{max-width:44vw}
+  .touch .score.long>div{font-size:3.85vw}
+}
+@media (max-height:540px) and (orientation:landscape){
+  #pace{font-size:11px}
 }
 
-/* Short screens keep the driver's line and both end-of-run actions in view.
-   While the keyboard is open the panel can still scroll above it. */
-@media (orientation:portrait) and (max-height:650px){
-  [data-screen="end"] .panel{padding:10px 14px}
-  [data-screen="end"] h2{margin-bottom:6px}
-  [data-screen="end"] #numbers{padding:4px 0 8px;gap:6px}
-  #numbers strong{font-size:17px}
-  #verdict{padding:7px 8px;margin-bottom:8px;gap:7px}
-  #verdict small{font-size:10px}
-  #driverRemark{font-size:14px}
-  #scoreForm label{margin-bottom:5px}
-  #sendHint{font-size:12px;line-height:1.26}
-  [data-screen="end"] .panel .primary{min-height:44px;margin-top:3px;padding-block:6px;font-size:20px}
-  [data-screen="end"] #home{margin-top:0}
+/* Result sheet. The time, rank and points all use the same final tick. */
+[data-screen="end"] .panel{
+  display:grid;grid-template-columns:1fr auto;align-content:start;align-items:center;
+  column-gap:18px;width:min(100%,500px);padding:clamp(15px,3.2dvh,30px) clamp(18px,5.5vw,32px)
 }
-@media (orientation:landscape) and (max-height:570px) and (min-width:540px){
-  [data-screen="end"] .panel{
-    display:grid;grid-template-columns:3fr 2fr;align-content:start;
-    width:min(100%,800px);padding:clamp(7px,3vh,16px) clamp(14px,3.3vw,26px)
-  }
-  [data-screen="end"] h2{grid-column:1/-1;font-size:clamp(26px,8.5vh,38px);margin-bottom:6px}
-  [data-screen="end"] #stats{
-    grid-column:1/-1;display:grid;grid-template-columns:39% minmax(0,1fr);
-    column-gap:clamp(12px,2.7vw,22px)
-  }
-  #scoreLabel,#result,#numbers{grid-column:1}
-  #scoreLabel{font-size:12px;letter-spacing:.08em}
-  [data-screen="end"] #numbers{padding:5px 0;gap:5px}
+[data-screen="end"] h2,#stats{grid-column:1/-1}
+[data-screen="end"] h2{font-size:clamp(32px,5.4dvh,48px);margin-bottom:14px}
+#stats,#runSummary,#promotion,.rank-copy,#entry,.run-values>div{min-width:0}
+.run-values{display:flex;align-items:flex-end;justify-content:space-between;gap:10px}
+.run-values>div:last-child{text-align:right;flex-shrink:0}
+.run-values small{font-weight:700;text-transform:uppercase;font-size:12px;letter-spacing:.11em;color:#c5c8cd}
+#result,#driveDuration{display:block;font:italic 800 clamp(34px,6dvh,54px)/1 Barlow,sans-serif;
+  letter-spacing:-.03em;margin:3px 0 0;font-variant-numeric:tabular-nums}
+#result.wide{font-size:clamp(23px,7vw,37px)}
+#driveDuration{font-size:clamp(28px,4.7dvh,40px);color:#e4e6ed}
+[data-screen="end"] #numbers{padding:12px 0 16px;margin:0;border-bottom:0}
+#promotion{
+  --medal:#e2af80;display:flex;gap:14px;align-items:center;
+  background:linear-gradient(112deg,#302b2b,#1a1b20 88%);border:1px solid #ffffff21;
+  padding:12px 14px;margin:0 0 11px
+}
+#promotion[data-level="0"]{--medal:#a9b5c3}
+#promotion:is([data-level="3"],[data-level="4"]){--medal:#d4e4f8;background:linear-gradient(115deg,#273346,#181b21)}
+#promotion:is([data-level="5"],[data-level="6"],[data-level="7"]){--medal:#ffd586;background:linear-gradient(115deg,#403222,#211e1a)}
+#promotion[data-level="7"]{background:linear-gradient(112deg,#951128,#350b15)}
+.badge{width:51px;height:auto;flex:none;color:var(--medal);stroke:none}
+.stripe{stroke:currentColor;stroke-width:4;stroke-linecap:butt}
+#promotion[data-level="0"] :is(.star,.stripe),#promotion[data-level="1"] .top{opacity:.2}
+#promotion:is([data-level="1"],[data-level="2"]) .star{opacity:.2}
+.rank-copy{flex:1}
+.rank-copy small{display:flex;justify-content:space-between;letter-spacing:.1em;
+  font-size:11px;text-transform:uppercase;color:var(--medal);font-weight:700}
+#rankIndex{font-variant-numeric:tabular-nums;color:var(--medal)}
+#rankName{display:block;font:italic 800 clamp(21px,5.7vw,26px)/1.05 var(--race);
+  margin:4px 0 7px;text-transform:uppercase;overflow-wrap:anywhere;text-wrap:balance}
+.rank-track{height:4px;background:#ffffff25;transform:skewX(-15deg)}
+#rankProgress{display:block;height:100%;background:var(--medal);transform-origin:left}
+#rankNext{display:block;margin-top:5px;font-size:13px;line-height:1.2;color:#e3e3e8}
+#hearAgain{width:44px;height:44px}
+[data-screen="end"] #confirm{transform:translateZ(0)}
+#news,#openBoard{min-height:40px}
+#entry{margin-bottom:8px}
+[data-screen="end"] .panel .primary{margin:0;min-height:48px;font-size:22px;padding:.52em .9em}
+[data-screen="end"] #home{margin:0;min-height:44px}
+@media(max-height:775px){
+  [data-screen="end"] .panel{padding-block:14px}
+  [data-screen="end"] h2{margin-bottom:8px}
+  [data-screen="end"] #numbers{padding:8px 0 12px}
+  #verdict{margin-bottom:10px}
+  #promotion{padding:9px 11px}
+  #entry{margin-bottom:3px}
+}
+@media(max-width:370px),(max-height:670px){
+  [data-screen="end"] .panel{padding:10px 14px;column-gap:12px}
+  [data-screen="end"] h2{margin-bottom:5px;font-size:29px}
+  [data-screen="end"] #numbers{padding:6px 0 8px;gap:6px}
   #numbers strong{font-size:16px}
-  #scoreForm{grid-area:1/2/3/3}
-  #scoreForm label{margin-bottom:5px}
-  #scoreForm input{padding:8px}
-  #sendHint{font-size:12px;line-height:1.25;margin:5px 0 1px}
-  #openBoard,#news{grid-column:2;min-height:36px;margin:0}
-  #verdict{grid-column:1/-1;grid-row:5;margin:6px 0 9px;padding:5px 9px}
+  #numbers small{font-size:12px}
+  #result{font-size:32px}
+  #driveDuration{font-size:26px}
+  .run-values small{font-size:10px}
+  #verdict{padding:6px 8px;margin-bottom:8px;gap:7px}
+  #verdict small,.rank-copy small{font-size:10px}
   #driverRemark{font-size:14px}
-  [data-screen="end"] .panel .primary{min-height:44px;margin:0;padding-block:7px;font-size:19px}
-  [data-screen="end"] #home{margin:0 auto;width:100%;min-height:44px}
+  #promotion{margin-bottom:7px;gap:9px;padding:7px 8px}
+  .badge{width:36px}
+  #rankName{font-size:19px;margin:2px 0 5px}
+  #rankNext{font-size:12px;margin-top:4px}
+  #scoreForm label{margin-bottom:5px}
+  #sendHint{font-size:12px;line-height:1.24;margin:6px 0 1px}
+  [data-screen="end"] .panel .primary{min-height:44px;padding:6px 13px;font-size:18px}
+  [data-screen="end"] #home{font-size:14px}
+  #news,#openBoard{min-height:36px}
 }
-@media (orientation:landscape) and (max-height:350px) and (min-width:540px){
-  [data-screen="end"] .panel{padding-block:6px}
-  [data-screen="end"] h2{margin-bottom:4px}
-  #verdict{margin:3px 0 5px;padding-block:4px}
-  #numbers strong{font-size:15px}
-  #scoreForm button{padding-inline:7px}
+@media (orientation:landscape) and (max-height:610px) and (min-width:540px){
+  [data-screen="end"] .panel{
+    width:min(100%,830px);padding:clamp(7px,3vh,16px) clamp(12px,2.4vw,25px);
+    grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);
+    grid-template-areas:"heading entry" "run entry" "rank entry" "quote quote" "again home"
+  }
+  [data-screen="end"] h2{grid-area:heading;font-size:clamp(24px,7.3vh,36px);margin-bottom:3px}
+  #stats{display:contents}
+  #runSummary{grid-area:run}
+  #promotion{grid-area:rank;margin:0}
+  #entry{grid-area:entry;align-self:start;margin:0}
+  #verdict{grid-area:quote;margin:7px 0;gap:10px;padding:5px 10px}
+  [data-screen="end"] #confirm{grid-area:again}
+  [data-screen="end"] #home{grid-area:home}
+  #driverRemark{font-size:14px}
+  #scoreForm input{padding:8px}
+  #scoreForm button{padding-inline:8px}
+  #news,#openBoard{min-height:36px;margin:0}
+  [data-screen="end"] #numbers{padding:4px 0 7px}
+  .run-values small{display:block}
+  #result,#driveDuration{font-size:26px;margin:0}
+  #result.wide{font-size:21px}
+}
+@media (orientation:landscape) and (max-height:360px) and (min-width:540px){
+  [data-screen="end"] .panel{
+    padding:5px 10px;
+    grid-template-areas:"run heading" "run entry" "rank entry" "quote quote" "again home"
+  }
+  [data-screen="end"] h2{font-size:22px;margin:0 0 5px}
+  [data-screen="end"] #runSummary{align-self:start}
+  #verdict{margin:4px 0;padding-block:2px}
+  #promotion{padding:5px 8px}
+  #rankName{font-size:17px}
+  #rankNext{font-size:11.5px}
   #sendHint{font-size:11.5px}
+  #numbers strong{font-size:15px}
+  #scoreForm button svg{display:none}
 }

@@ -138,6 +138,23 @@ DIRECTION = {
     "blitz5":    [(7,.83,0)],
     "blitz6":    [(1,.81,0)],
     "blitz7":    [(7,.82,0)],
+    # Probefahrt and the seven time-based grades.
+    "rang0":  [(5, .88, 0)],
+    "rang0b": [(5, .86, 0)],
+    "rang1":  [(7, .91, 190), (1, .84, 0)],
+    "rang1b": [(5, .845, 0)],
+    "rang2":  [(3, .88, 185), (5, .85, 0)],
+    "rang2b": [(3, .855, 190), (0, .875, 0)],
+    "rang3":  [(0, .87, 185), (2, .85, 0)],
+    "rang3b": [(4, .865, 170), (5, .87, 0)],
+    "rang4":  [(6, .86, 175), (5, .825, 0)],
+    "rang4b": [(3, .825, 160), (3, .825, 0)],
+    "rang5":  [(3, .92, 170), (7, .85, 155), (5, .94, 0)],
+    "rang5b": [(4, .89, 178), (0, .84, 0)],
+    "rang6":  [(7, .865, 0)],
+    "rang6b": [(7, .845, 180), (0, .84, 0)],
+    "rang7":  [(3, .87, 235), (2, .88, 0)],
+    "rang7b": [(3, .85, 0)],
 }
 
 # Pitch and articulation relax at the end of the thought. Avoid a
@@ -157,7 +174,12 @@ CONTOURS = {
 def speak(voice, key, text):
     from piper_tts import SynthesisConfig
 
-    spoken = (text.replace("’", "'").replace("Ja, ", "Ja ")
+    spoken = (text.replace("jetzt Chefsache", "jetzt, Scheff-Sache")
+              .replace("Gurt drin.", "[[ɡˈʊɐt drˈɪn.]]")
+              .replace("Gebietsverkaufsleiter.", "[[ɡəbˈiːtsfɛrkˌaʊfslˌaɪtɐ.]]")
+              .replace("Regionalleiter.", "[[reːɡi̯onˈaːllˌaɪtɐ.]]")
+              .replace("delegieren.", "[[deːleɡˈiːrən.]]")
+              .replace("’", "'").replace("Ja, ", "Ja ")
               .replace("TÜV", "Tühf").replace("passt's", "passts")
               .replace("spät's", "späts").replace("gibt's", "gibts"))
     rate = voice.config.sample_rate

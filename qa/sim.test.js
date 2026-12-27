@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { createRun, step, LEFT, RIGHT, GAS, BRAKE, FLASH, HZ, LANE_WIDTH } from '../src/sim.js'
+import { createRun, step, trafficPressure, LEFT, RIGHT, GAS, BRAKE, FLASH, HZ, LANE_WIDTH } from '../src/sim.js'
 
 function advance(s, ticks, mask = 0) {
   for (let i = 0; i < ticks; i++) step(s, mask)
@@ -93,7 +93,7 @@ test('long runs can clear traffic, encounter both exotics and replay exactly', (
 test('with an occupied middle lane, flashing alone at full speed is too late', () => {
   const s = createRun(123)
   let waited = false
-  for (let i = 0; i < 75 * HZ && !s.crashed; i++) {
+  for (let i = 0; i < 100 * HZ && !s.crashed; i++) {
     step(s, GAS | (s.flashReady ? FLASH : 0))
     if (i < 15 * HZ) assert.equal(s.blocked, false)
     if (s.waiting) waited = true
@@ -101,7 +101,7 @@ test('with an occupied middle lane, flashing alone at full speed is too late', (
   assert.ok(waited && s.crashed)
 })
 
-test('new gaps depend on driving time alone and stop shrinking after four minutes', () => {
+test('new gaps depend on driving time alone and stop shrinking after three minutes', () => {
   function gap(seconds, distance) {
     const s = createRun(123)
     s.distance = distance
@@ -111,11 +111,11 @@ test('new gaps depend on driving time alone and stop shrinking after four minute
     step(s, 0)
     return s.cars.find(c => c.id === next).z
   }
-  assert.equal(gap(1, 0), gap(30, 2000))
+  assert.equal(gap(1, 0), gap(10, 2000))
   assert.equal(gap(120, 5000), gap(120, 12000))
   assert.ok(gap(30, 1000) > gap(120, 5000))
-  assert.ok(gap(120, 5000) > gap(240, 15000))
-  assert.equal(gap(240, 15000), gap(720, 60000))
+  assert.ok(gap(120, 5000) > gap(180, 15000))
+  assert.equal(gap(180, 15000), gap(720, 60000))
 })
 
 test('increasing density leaves room to react and bounds the traffic pool', () => {
@@ -123,14 +123,25 @@ test('increasing density leaves room to react and bounds the traffic pool', () =
     const s = createRun(seed)
     const totals = [0, 0, 0, 0, 0]
     for (let i = 0; i < 300 * HZ; i++) {
-      step(s, (s.blocked ? BRAKE : GAS) | (s.flashReady && i % 30 === 0 ? FLASH : 0))
-      if (s.tick <= 30 * HZ) assert.ok(!s.cars.some(c => c.boxed))
+      // In late traffic, regulate speed as well as reacting to the warning.
+      const speed = s.blocked || s.speed > 405 ? BRAKE : GAS
+      step(s, speed | (s.flashReady && i % 12 === 0 ? FLASH : 0))
+      if (s.tick < 30 * HZ) assert.ok(!s.cars.some(c => c.boxed))
       assert.ok(s.cars.length <= 20)
       totals[Math.floor(i / (60 * HZ))] += s.cars.length
     }
     assert.equal(s.crashed, false)
-    assert.ok(totals[2] > totals[0] && totals[4] > totals[2])
+    assert.ok(totals[1] > totals[0] && totals[2] > totals[1])
     assert.ok(totals[4] > 1.3 * totals[0])
     assert.ok(s.overtakeCount > 500)
+  }
+})
+
+test('pressure rises continuously at the same pace on every route', () => {
+  const values = [0, 10, 30, 60, 90, 120, 180, 300].map(t => trafficPressure(t * HZ))
+  assert.deepEqual(values, [0, 0, .16, .5, .75, .9, 1, 1])
+  for (let t = 10 * HZ; t < 180 * HZ; t++) {
+    const delta = trafficPressure(t + 1) - trafficPressure(t)
+    assert.ok(delta > 0 && delta < .001)
   }
 })

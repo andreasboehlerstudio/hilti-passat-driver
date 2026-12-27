@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { readFileSync } from 'node:fs'
 import worker from '../worker/index.js'
 import { buildReplay } from '../src/leaderboard.js'
-import { createRun, step, BLINK, FLASH, LEFT, RIGHT } from '../src/sim.js'
+import { createRun, step, BLINK, BRAKE, FLASH, GAS, HZ, LEFT, RIGHT } from '../src/sim.js'
 
 const origin = 'https://andreasboehlerstudio.github.io'
 const endpoint = 'https://example.workers.dev/scores'
@@ -75,7 +75,7 @@ test('invalid input, tampering and rate limits cannot alter the board', async t 
   for (const replay of [short + 'gA', short.replace('3962', '9999'), 'HPD1.1.1.0.']) {
     await post({ name: 'Andy', replay }, 400)
   }
-  for (const prefix of ['HPD0', 'HPD4', 'HPD03', 'HPD', 'HPD31', 'hpd3', 'HPD3 ', '']) {
+  for (const prefix of ['HPD0', 'HPD5', 'HPD04', 'HPD', 'HPD41', 'hpd4', 'HPD4 ', '']) {
     await post({ name: 'Andy', replay: prefix + short.slice(4) }, 400)
   }
   await post({ name: 'Andy', replay: 'x'.repeat(68000) }, 413)
@@ -102,12 +102,12 @@ test('replays restore paired cars and only publish a complete personal best', as
   assert.equal(db.prepare('SELECT count(*) AS n FROM replay_checks').get().n, 0)
 })
 
-test('HPD2 and HPD3 resume the same six-bit inputs under their own rules alongside HPD1', async t => {
+test('HPD2, HPD3 and HPD4 resume the same six-bit inputs under their own rules alongside HPD1', async t => {
   const { post, get, db } = fixture(t)
   await post({ name: 'Old', replay: short })
-  // Recorded before changing difficulty (b21b8c4). Do not regenerate this
-  // result with the active rules. It must also work for already-open tabs.
-  const archived = 'HPD2.123.498.2370.IECCJUCQV0DBVECgEUA'
+  // Fixed recordings from b21b8c4 and f9cb948, independent of the live simulation.
+  const hpd2 = 'HPD2.123.498.2370.IECCJUCQV0DBVECgEUA'
+  const hpd3 = 'HPD3.123.2720.53887.IECCJUCQV0DBVECgEUA'
   const inputs = [[0, BLINK], [1, 0], [75, RIGHT], [76, 0], [250, FLASH], [251, 0],
     [420, LEFT], [421, 0], [455, BLINK], [456, 0]]
   const run = createRun(123)
@@ -118,16 +118,18 @@ test('HPD2 and HPD3 resume the same six-bit inputs under their own rules alongsi
   }
   assert.ok(run.crashed && run.tick > 480)
   const current = buildReplay(123, inputs, run)
-  assert.equal(current.split('.')[0], 'HPD3')
-  assert.equal(current.split('.')[4], archived.split('.')[4])
-  assert.notEqual(current, archived.replace('HPD2', 'HPD3'))
+  assert.equal(current.split('.')[0], 'HPD4')
+  assert.equal(current.split('.')[4], hpd2.split('.')[4])
+  assert.equal(current.split('.')[4], hpd3.split('.')[4])
   // A fresh submission with a relabelled HPD2 result must also fail once
   // the two simulations diverge, even without reusing an existing cursor.
-  const relabelled = { name: 'Wrong', replay: archived.replace('HPD2', 'HPD3') }
+  const relabelled = { name: 'Wrong', replay: hpd2.replace('HPD2', 'HPD3') }
   const { cursor } = await post(relabelled)
   await post({ ...relabelled, cursor }, 400)
   assert.equal((await get()).length, 1)
-  for (const [name, replay, other] of [['Previous', archived, 'HPD3'], ['Current', current, 'HPD2']]) {
+  for (const [name, replay, other] of [
+    ['Previous', hpd2, 'HPD3'], ['Original', hpd3, 'HPD4'], ['Current', current, 'HPD3'],
+  ]) {
     const data = { name, replay }
     let result = await post(data)
     assert.ok(result.cursor)
@@ -143,8 +145,41 @@ test('HPD2 and HPD3 resume the same six-bit inputs under their own rules alongsi
   assert.equal(board.find(entry => entry.name === 'Old').score, '3962')
   assert.deepEqual(board.find(entry => entry.name === 'Previous'),
     { name: 'Previous', score: '2370', distance: 509, speed: 237 })
-  assert.equal(board.find(entry => entry.name === 'Current').score, String(run.score))
+  assert.deepEqual(board.find(entry => entry.name === 'Original'),
+    { name: 'Original', score: '53887', distance: 3711, speed: 385 })
+  assert.deepEqual(board.find(entry => entry.name === 'Current'),
+    { name: 'Current', score: String(run.score), distance: Math.round(run.distance), speed: Math.round(run.bestSpeed) })
   assert.equal(db.prepare('SELECT count(*) AS n FROM replay_checks').get().n, 0)
+})
+
+test('HPD4 reproduces a long client drive including late traffic on the worker', async t => {
+  const { post, get } = fixture(t)
+  const seed = 123
+  const run = createRun(seed), inputs = []
+  const active = 200 * HZ
+  let prior = 0
+  while (!run.crashed && run.tick < active + 5000) {
+    // Drive past three minutes, then release all controls until impact.
+    let mask = 0
+    if (run.tick < active) {
+      mask = run.blocked || run.speed > 385 ? BRAKE : GAS
+      if (run.flashReady) mask |= FLASH
+    }
+    if (mask !== prior) inputs.push([run.tick, mask])
+    prior = mask
+    step(run, mask)
+  }
+  assert.ok(run.crashed && run.tick > active)
+  const replay = buildReplay(seed, inputs, run)
+  assert.ok(replay.startsWith('HPD4.'))
+  const name = 'Langstrecke'
+  let result = await post({ name, replay })
+  assert.ok(result.cursor)
+  for (let i = 0; result.cursor && i < 50; i++) result = await post({ name, replay, cursor: result.cursor })
+  assert.deepEqual(result, { rank: 1, improved: true })
+  assert.deepEqual(await get(), [{
+    name, score: String(run.score), distance: Math.round(run.distance), speed: Math.round(run.bestSpeed),
+  }])
 })
 
 test('abandoned replays expire and a full board rejects lower scores', async t => {
