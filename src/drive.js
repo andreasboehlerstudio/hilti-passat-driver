@@ -356,11 +356,12 @@ export async function createDrive(canvas,mode='auto') {
     // A single short exposure followed by a softer retinal afterglow.
     // Hold the peak through a possible slow frame on mobile.
     const age=last?run.tick-last.tick:99
-    const flash=reduceFlash.matches?0:1-T.MathUtils.smoothstep(age,4,18)
+    const flash=reduceFlash.matches?0:1-T.MathUtils.smoothstep(age,5,21)
     const station=last && run.distance-last.at<=32 ? last.at : radar?.next
     const z=station==null?Infinity:station+18-run.distance
-    road(frame,run,flash,z)
-    player.userData.passat.radarLight.value=flash
+    const incident=z>0?flash*T.MathUtils.smoothstep(z,0,5):0
+    road(frame,run,incident,z)
+    player.userData.passat.radarLight.value=incident
     reflectTraffic(frame.distance)
     cars(frame,run)
     player.position.x=run.x

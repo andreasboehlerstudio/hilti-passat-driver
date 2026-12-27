@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { routeAt } from './route.js'
+import { MAX_SPEED } from './sim.js'
 
 // The sky shader uses alpha .56..1 for the solar disc. Water owns the
 // range below .49. Player paint writes .52, other opaque geometry 1. A truck or
@@ -205,12 +206,18 @@ export function makeLens(renderer,profile){
         if(meter.z>.001){
           vec2 offset=(st-meter.xy)*vec2(aspect,1.);
           float d=length(offset);
-          float spill=.17+.49*exp(-5.3*d);
-          float filament=exp(-106.*abs(offset.y)-8.8*abs(offset.x));
-          float halo=1.62*exp(-d*23.)+.69*filament;
-          float core=1.-smoothstep(.004,.016,d);
-          col*=1.-meter.z*vec3(.02,.23,.26);
-          col+=meter.z*(vec3(1.,.026,.009)*spill+vec3(1.,.072,.022)*halo+vec3(1.,.85,.56)*core);
+          // A narrow xenon peak inside a wider red exposure. The lens
+          // streak and diffraction rays fade first, with no second flash.
+          float peak=meter.z*meter.z;
+          float spill=.32+.76*exp(-4.3*d);
+          float streak=exp(-135.*abs(offset.y)-5.2*abs(offset.x));
+          float rays=exp(-180.*abs(abs(offset.y)-abs(offset.x)*.78)-22.*d);
+          float halo=2.1*exp(-d*18.)+1.36*streak+.82*rays;
+          float core=1.-smoothstep(.006,.023,d);
+          col*=1.-meter.z*vec3(.02,.35,.42);
+          col+=meter.z*vec3(1.,.018,.006)*spill;
+          col+=peak*(vec3(1.,.115,.044)*halo+vec3(1.,1.,.95)*core);
+          col+=peak*vec3(.5,.32,.21)*(streak+.47*rays);
         }
         gl_FragColor=vec4(col,1.);
         #include <colorspace_fragment>
@@ -246,9 +253,9 @@ export function makeLens(renderer,profile){
     filmSettings(uniforms.film.value,coast,weather,profile)
     uniforms.aspect.value=view.aspect
     const strength=profile.compact ? .59 : mobile ? .83 : 1
-    const exposure=T.MathUtils.clamp((speed-105)/360,0,1)
+    const exposure=T.MathUtils.clamp((speed-105)/(MAX_SPEED-105),0,1)
     uniforms.velocity.value=profile.motion.matches||speed<=0 ? 0 :
-      strength*(.004+.073*Math.pow(exposure,1.24))
+      strength*(.004+.089*Math.pow(exposure,1.24))
     if(uniforms.velocity.value){
       view.updateMatrixWorld()
       point.copy(view.position)
@@ -268,10 +275,16 @@ export function makeLens(renderer,profile){
     renderer.setRenderTarget(target)
     renderer.render(scene,view)
     const meter=uniforms.meter.value
+    // At 550 km/h we pass the post in 0.12 s. Keep the red afterglow
+    // but never project the lamp back into view from behind the camera.
+    meter.set(-8,-8,pulse)
     if(emitter){
-      point.setFromMatrixPosition(emitter.matrixWorld).project(view)
-      meter.set(.5+.5*point.x,.5+.5*point.y,pulse)
-    }else meter.z=0
+      point.setFromMatrixPosition(emitter.matrixWorld).applyMatrix4(view.matrixWorldInverse)
+      if(point.z<-.12){
+        point.applyMatrix4(view.projectionMatrix)
+        meter.set(.5+.5*point.x,.5+.5*point.y,pulse)
+      }
+    }
     renderer.setRenderTarget(null)
     renderer.render(stage,camera)
   }

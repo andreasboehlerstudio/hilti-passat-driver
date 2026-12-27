@@ -3,6 +3,8 @@ export const LEFT = 1, RIGHT = 2, GAS = 4, BRAKE = 8, FLASH = 16, BLINK = 32
 export const HZ = 60
 export const LANE_WIDTH = 3.75
 export const MIN_SCORE_SPEED = 180
+export const AUTO_SPEED = 500
+export const MAX_SPEED = 550
 export const RADAR_WINDOW = 60
 // Absolute metres from the start. Identical on every route, independent of traffic RNG.
 const RADAR_GAPS = [960, 1240, 1050, 1390, 840]
@@ -36,10 +38,10 @@ function addCar(s, lane, z, speed, kind = 'car') {
 
 // Give the driver a quiet start. The replay seed places the first camera
 // independently of the map and traffic stream. HPD5 keeps its original post.
-export function createRun(seed, radar = true) {
+export function createRun(seed, radar = true, highSpeed = true) {
   const firstCamera = radar === 'early' ? 210 : 1460 + (seed >>> 0) % 521
   const s = {
-    rng: seed >>> 0, tick: 0, speed: 204, bestSpeed: 204,
+    highSpeed, rng: seed >>> 0, tick: 0, speed: 204, bestSpeed: 204,
     lane: 0, x: 0, steerFrom: 0, steerStart: 0, steerTicks: 1,
     radar: radar ? { next: firstCamera, photos: 0, replies: 0, points: 0, armed: false, last: null, best: null } : null,
     distance: 0, score: 0n, fraction: 0, combo: 1, offTicks: 0,
@@ -67,10 +69,12 @@ function smooth(t) {
 }
 
 function drive(s, mask) {
+  // Replays up to HPD6, including stored checkpoints without a flag, keep the old limits.
+  const cruise = s.highSpeed ? AUTO_SPEED : 438
   if (mask & BRAKE) s.speed = Math.max(105, s.speed - 56 / HZ)
-  else if (mask & GAS) s.speed = Math.min(465, s.speed + 10 / HZ)
-  else if (s.speed < 438) s.speed = Math.min(438, s.speed + (s.tick < 30 * HZ ? 4 : 6) / HZ)
-  else s.speed = Math.max(438, s.speed - 2 / HZ)
+  else if (mask & GAS) s.speed = Math.min(s.highSpeed ? MAX_SPEED : 465, s.speed + 10 / HZ)
+  else if (s.speed < cruise) s.speed = Math.min(cruise, s.speed + (s.tick < 30 * HZ ? 4 : 6) / HZ)
+  else s.speed = Math.max(cruise, s.speed - 2 / HZ)
   s.bestSpeed = Math.max(s.bestSpeed, s.speed)
   s.distance += s.speed / KMH_PER_METRE_PER_TICK
 
@@ -134,7 +138,11 @@ function selectTarget(s) {
     return car.z < approach + (car.pending ? 28 : 10) ||
       (car.pending && !car.boxed && car.z < Math.max(50, (s.speed - car.speed) / 2))
   })
-  s.blocked = s.waiting || (!!target && (target.boxed ||
+  // Above the old top speed a free adjacent lane alone is no guarantee
+  // of a safe pass. Include the driver's reaction and half a second for input.
+  const shortApproach = target && s.speed > 465 && s.highSpeed &&
+    target.z < 6 + (s.speed - target.speed) / 3.6 * ((target.reaction + CHANGE_TICKS / 2) / HZ + .55)
+  s.blocked = s.waiting || (!!target && (target.boxed || shortApproach ||
     !openGap(s, target, lane === 1 ? 2 : 1)))
 }
 

@@ -1,4 +1,4 @@
-import { createRun, step, LEFT, RIGHT, GAS, BRAKE, FLASH, BLINK, HZ } from './sim.js'
+import { createRun, step, LEFT, RIGHT, GAS, BRAKE, FLASH, BLINK, HZ, MAX_SPEED } from './sim.js'
 import { rankAt, ranks } from './ranks.js'
 import { shareCard, scoreCard, savedCard, challengeTarget, readChallenge, nickname } from './share.js'
 import { DriverVoice } from './voice.js'
@@ -788,7 +788,7 @@ function hud(){
   el('points').textContent=points.format(run.score)
   el('combo').textContent='×'+run.combo
   el('speed').textContent=Math.round(run.speed)
-  const fill=Math.round(run.speed/465*58)
+  const fill=Math.round(run.speed/MAX_SPEED*58)
   if(fill!==lit){
     ticks.forEach((element,i)=>element.setAttribute('stroke',i>fill?'#ffffff52':i>fill-4?'#ff3036':'white'))
     lit=fill

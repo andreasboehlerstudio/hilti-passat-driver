@@ -70,6 +70,14 @@ test('the actual lane and unrounded speed at the measuring line determine eligib
   }
 })
 
+test('a flash at full speed pays 11,000 points once',()=>{
+  const s=approach(1,550)
+  step(s,FLASH)
+  assert.equal(s.radar.points,11000)
+  assert.equal(s.radar.last.speed,550)
+  assert.equal(s.radar.replies,1)
+})
+
 test('the next station resets the flash and retains the most valuable photo',()=>{
   const s=approach()
   step(s,FLASH)

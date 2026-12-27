@@ -32,7 +32,7 @@ test('speed vibration stays vertical, bounded, and respects reduced motion',()=>
   const frame=alignment(0)
   const run=createRun(33)
   let previous=0
-  for(const speed of [105,204,290,380,465]){
+  for(const speed of [105,204,290,380,465,500,550]){
     run.speed=speed
     chaseCamera(camera,run,frame,{motion:{matches:true}})
     const base=camera.position.y

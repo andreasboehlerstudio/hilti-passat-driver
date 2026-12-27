@@ -1,5 +1,7 @@
+import { MAX_SPEED } from './sim.js'
+
 // The last gearbox ratios are fictional to match the game's top speed.
-const shiftAt = [151, 196, 252, 319, 393, 475]
+const shiftAt = [151, 196, 252, 319, 393, 475, MAX_SPEED + 10]
 
 function gain(ctx, level = 0) {
   const node = ctx.createGain()
@@ -140,7 +142,7 @@ export class DriveAudio {
   update(run, braking, gas, weather) {
     if (!this.enabled || !this.ctx || run.crashed) return
     const t = this.ctx.currentTime
-    const speed = Math.min(1, run.speed / 465)
+    const speed = Math.min(1, run.speed / MAX_SPEED)
     const start = !this.running || run.tick < this.tick
     if (start) {
       this.stopEffects()

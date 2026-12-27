@@ -76,7 +76,7 @@ test('invalid input, tampering and rate limits cannot alter the board', async t 
   for (const replay of [short + 'gA', short.replace('3962', '9999'), 'HPD1.1.1.0.']) {
     await post({ name: 'Andy', replay }, 400)
   }
-  for (const prefix of ['HPD0', 'HPD7', 'HPD04', 'HPD', 'HPD41', 'hpd4', 'HPD4 ', '']) {
+  for (const prefix of ['HPD0', 'HPD8', 'HPD04', 'HPD', 'HPD41', 'hpd4', 'HPD4 ', '']) {
     await post({ name: 'Andy', replay: prefix + short.slice(4) }, 400)
   }
   await post({ name: 'Andy', replay: 'x'.repeat(68000) }, 413)
@@ -130,7 +130,7 @@ test('replays restore paired cars and only publish a complete personal best', as
   assert.equal(db.prepare('SELECT count(*) AS n FROM replay_checks').get().n, 0)
 })
 
-test('HPD2 through HPD6 resume the same six-bit inputs under their own rules alongside HPD1', async t => {
+test('HPD2 through HPD7 resume the same six-bit inputs under their own rules alongside HPD1', async t => {
   const { post, get, db } = fixture(t)
   await post({ name: 'Old', replay: short })
   // Recordings made with earlier traffic and speed-camera rules.
@@ -138,6 +138,7 @@ test('HPD2 through HPD6 resume the same six-bit inputs under their own rules alo
   const hpd3 = 'HPD3.123.2720.53887.IECCJUCQV0DBVECgEUA'
   const hpd4 = 'HPD4.123.2488.44197.IECCJUCQV0DBVECgEUA'
   const hpd5 = 'HPD5.123.2488.50317.IECCJUCQV0DBVECgEUA'
+  const hpd6 = 'HPD6.123.2488.50607.IECCJUCQV0DBVECgEUA'
   const inputs = [[0, BLINK], [1, 0], [75, RIGHT], [76, 0], [250, FLASH], [251, 0],
     [420, LEFT], [421, 0], [455, BLINK], [456, 0]]
   const run = createRun(123)
@@ -148,7 +149,7 @@ test('HPD2 through HPD6 resume the same six-bit inputs under their own rules alo
   }
   assert.ok(run.crashed && run.tick > 480)
   const current = buildReplay(123, inputs, run)
-  assert.equal(current, 'HPD6.123.2488.50607.IECCJUCQV0DBVECgEUA')
+  assert.equal(current, hpd6.replace('HPD6', 'HPD7'))
   assert.equal(current.split('.')[4], hpd4.split('.')[4])
   assert.equal(current.split('.')[4], hpd2.split('.')[4])
   assert.equal(current.split('.')[4], hpd3.split('.')[4])
@@ -160,7 +161,8 @@ test('HPD2 through HPD6 resume the same six-bit inputs under their own rules alo
   assert.equal((await get()).length, 1)
   for (const [name, replay, other] of [
     ['Previous', hpd2, 'HPD3'], ['Original', hpd3, 'HPD4'],
-    ['PreRadar', hpd4, 'HPD5'], ['Early', hpd5, 'HPD6'], ['Current', current, 'HPD5'],
+    ['PreRadar', hpd4, 'HPD5'], ['Early', hpd5, 'HPD6'],
+    ['Delayed', hpd6, 'HPD7'], ['Current', current, 'HPD6'],
   ]) {
     const data = { name, replay }
     let result = await post(data)
@@ -168,7 +170,8 @@ test('HPD2 through HPD6 resume the same six-bit inputs under their own rules alo
     const saved = db.prepare('SELECT progress FROM replay_checks WHERE cursor = ?').get(result.cursor)
     const checkpoint = JSON.parse(saved.progress).run
     if (replay === hpd5) assert.equal(checkpoint.radar.last.at, 210)
-    if (replay === current) assert.equal(checkpoint.radar.next, 1583)
+    if (replay === hpd6 || replay === current) assert.equal(checkpoint.radar.next, 1583)
+    if ([hpd4, hpd5, hpd6, current].includes(replay)) assert.equal(checkpoint.highSpeed, replay === current)
     if (replay === hpd4) {
       // Checkpoints saved by the old worker have no radar state at all.
       db.prepare("UPDATE replay_checks SET progress=json_remove(progress,'$.run.radar') WHERE cursor=?").run(result.cursor)
@@ -190,6 +193,8 @@ test('HPD2 through HPD6 resume the same six-bit inputs under their own rules alo
     { name: 'PreRadar', score: '44197', distance: 3342, speed: 393, ticks: 2488 })
   assert.deepEqual(board.find(entry => entry.name === 'Early'),
     { name: 'Early', score: '50317', distance: 3342, speed: 393, ticks: 2488 })
+  assert.deepEqual(board.find(entry => entry.name === 'Delayed'),
+    { name: 'Delayed', score: '50607', distance: 3342, speed: 393, ticks: 2488 })
   assert.deepEqual(board.find(entry => entry.name === 'Current'),
     { name: 'Current', score: String(run.score), distance: Math.round(run.distance), speed: Math.round(run.bestSpeed), ticks: run.tick })
   assert.equal(db.prepare('SELECT count(*) AS n FROM replay_checks').get().n, 0)
@@ -217,11 +222,63 @@ test('only HPD5 credits the early camera and a timely flash doubles its bonus', 
   await post({ name: 'Wrong', replay: 'HPD5.123.300.3962.' }, 400)
 })
 
-for (const [prefix, radar] of [['HPD5', 'early'], ['HPD6', true]]) {
+test('HPD4–6 still verify the original full-throttle drive at 465 km/h', async t => {
+  const { post, get, db } = fixture(t)
+  // Same inputs recorded before the speed increase, with three different camera rules.
+  const inputs = 'FESU3AFElIEBRJSBAkSUKESUS0SUWESUQkTUlgFE1DVElFlElD5E1EBElJsBRJRMRJRZRJRiRNQqRJQ9RNSXAUSUGESUE0SUOkQ'
+  for (const [name, score] of [['HPD4', '1137822'], ['HPD5', '1180942'], ['HPD6', '1174322']]) {
+    const replay = [name, 123, 4368, score, inputs].join('.')
+    let result = await post({ name, replay })
+    assert.ok(result.cursor)
+    if (name === 'HPD6') {
+      // A checkpoint written before HPD7 must resume at the original limits.
+      db.prepare("UPDATE replay_checks SET progress=json_remove(progress,'$.run.highSpeed') WHERE cursor=?").run(result.cursor)
+    }
+    for (let i = 0; result.cursor && i < 12; i++) result = await post({ name, replay, cursor: result.cursor })
+    assert.equal(result.improved, true)
+    assert.deepEqual((await get()).find(row => row.name === name), { name, score, distance: 8458, speed: 465, ticks: 4368 })
+  }
+})
+
+test('HPD7 verifies 500 km/h on automatic and 550 km/h on gas and rejects the old score', async t => {
+  const { post, get } = fixture(t)
+  for (const [name, pedal, speed] of [['Auto', 0, 500], ['Gas', GAS, 550]]) {
+    const run = createRun(123), inputs = []
+    let prior = 0
+    while (!run.crashed && run.tick < 100 * HZ) {
+      const mask = pedal | (run.flashReady ? FLASH : 0)
+      if (mask !== prior) inputs.push([run.tick, mask])
+      prior = mask
+      step(run, mask)
+    }
+    assert.ok(run.crashed)
+    assert.equal(run.bestSpeed, speed)
+    const replay = buildReplay(123, inputs, run)
+    assert.ok(replay.startsWith('HPD7.'))
+    let result = await post({ name, replay })
+    for (let i = 0; result.cursor && i < 14; i++) result = await post({ name, replay, cursor: result.cursor })
+    assert.equal(result.improved, true)
+    assert.deepEqual((await get()).find(row => row.name === name), {
+      name, score: String(run.score), distance: Math.round(run.distance), speed, ticks: run.tick,
+    })
+    if (pedal === GAS) {
+      const forged = { name: 'Wrong', replay: replay.replace('.' + run.score + '.', '.1174322.') }
+      // The worker verifies at most eight seconds per request, then rejects the stale claim.
+      for (let ticks = run.tick; ticks > 8 * HZ; ticks -= 8 * HZ) {
+        forged.cursor = (await post(forged)).cursor
+        assert.ok(forged.cursor)
+      }
+      await post(forged, 400)
+      assert.equal((await get()).length, 2)
+    }
+  }
+})
+
+for (const [prefix, radar] of [['HPD5', 'early'], ['HPD6', true], ['HPD7', true]]) {
   test(prefix + ' reproduces a long client drive including late traffic on the worker', async t => {
     const { post, get } = fixture(t)
     const seed = 123
-    const run = createRun(seed, radar), inputs = []
+    const run = createRun(seed, radar, prefix === 'HPD7'), inputs = []
     const active = 200 * HZ
     let prior = 0
     while (!run.crashed && run.tick < active + 5000) {
@@ -238,7 +295,7 @@ for (const [prefix, radar] of [['HPD5', 'early'], ['HPD6', true]]) {
     assert.ok(run.crashed && run.tick > active)
     assert.ok(run.radar.photos > 1 && run.radar.replies > 0)
     assert.equal(run.score - BigInt(run.radar.points), 3370394n) // HPD4 with identical inputs.
-    const replay = buildReplay(seed, inputs, run).replace(/^HPD6/, prefix)
+    const replay = buildReplay(seed, inputs, run).replace(/^HPD7/, prefix)
     assert.ok(replay.startsWith(prefix + '.'))
     const name = 'Langstrecke'
     let result = await post({ name, replay })

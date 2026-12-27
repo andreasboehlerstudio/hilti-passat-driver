@@ -6,6 +6,40 @@ function advance(s, ticks, mask = 0) {
   for (let i = 0; i < ticks; i++) step(s, mask)
 }
 
+test('automatic acceleration settles at 500, full throttle reaches 550, brakes win', () => {
+  const s = createRun(123)
+  // Isolate the drivetrain from the driver's reaction to other vehicles.
+  const drive = (seconds, mask) => {
+    for (let i = 0; i < seconds * HZ; i++) {
+      s.cars.length = 0
+      step(s, mask)
+    }
+  }
+  drive(62, 0)
+  assert.equal(s.speed, 500)
+  drive(6, GAS)
+  assert.equal(s.speed, 550)
+  drive(26, 0)
+  assert.equal(s.speed, 500)
+  drive(1, BRAKE | GAS)
+  assert.ok(Math.abs(s.speed - 444) < .001)
+  assert.equal(s.bestSpeed, 550)
+})
+
+test('high closing speeds warn even if the adjacent lane is currently empty', () => {
+  const s = createRun(123)
+  const car = s.cars.find(c => c.id === s.flashTarget)
+  s.cars = [car]
+  s.speed = 550
+  car.z = 220
+  step(s, GAS)
+  assert.equal(s.blocked, false)
+  car.z = 120
+  step(s, GAS)
+  assert.equal(s.flashReady, true)
+  assert.equal(s.blocked, true)
+})
+
 test('a missed blocker ends a run and freezes its final score', () => {
   const s = createRun(123)
   advance(s, 6 * HZ)
