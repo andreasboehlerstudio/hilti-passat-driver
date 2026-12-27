@@ -10,15 +10,57 @@ const enabled=env=>Boolean((env.BREVO_SMTP_USER&&env.BREVO_SMTP_KEY)||env.BREVO_
 const noStore={'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff'}
 
 function actionPage(action,message) {
-  // The token travels in a fragment, outside the URL received by the server.
-  // Mail link previews cannot confirm a subscription or remove it.
-  const text=action==='confirm'?'Anmeldung bestätigen':'Vom Newsletter abmelden'
-  const form='<form action="/'+action+'" method="post"><input type="hidden" name="token"><button disabled>'+text+'</button></form>'
-  const script='<script>const f=document.querySelector("form");if(f&&location.hash){f.elements.token.value=location.hash.slice(1);f.querySelector("button").disabled=false;history.replaceState(null,"",location.pathname)}<\/script>'
+  const confirm=action==='confirm'
+  const text=confirm?'Anmeldung bestätigen':'Vom Newsletter abmelden'
+  const label=confirm?'Newsletter · Schritt 2 von 2':'Newsletter · Abmeldung'
+  const prompt=confirm
+    ? 'Bestätige jetzt, dass du den Newsletter zu HILTI Passat Driver vom Andreas Boehler Studio erhalten möchtest. Danach schicken wir dir deine Willkommensmail.'
+    : 'Möchtest du wirklich keine weiteren Spielneuigkeiten erhalten?'
+  // Mail previews cannot consent. Only a deliberate POST submits the token.
+  // The fragment never goes into server URLs, third-party assets or link previews.
+  const form=`
+    <div id="missing" role="status">
+      <p>Der persönliche Teil deines Links fehlt oder ist unvollständig.</p>
+      <p>Öffne den Link direkt aus deiner E-Mail erneut in einem Browser. Wenn das nicht hilft, kopiere den vollständigen Link einschließlich der Zeichen nach dem # in die Adresszeile.</p>
+      <noscript>Aktiviere dafür bitte JavaScript.</noscript>
+    </div>
+    <form hidden action="/${action}" method="post">
+      <p>${prompt}</p>
+      <input type="hidden" name="token">
+      <button type="submit" disabled>${text}</button>
+      ${confirm?'<small>Du kannst dich jederzeit wieder abmelden.</small>':''}
+    </form>
+    <script>
+      const form=document.querySelector('form')
+      const token=location.hash.slice(1)
+      if(/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(token)){
+        form.elements.token.value=token.toLowerCase()
+        form.querySelector('button').disabled=false
+        form.hidden=false
+        document.getElementById('missing').hidden=true
+      }
+      if(location.hash)history.replaceState(null,'',location.pathname)
+    </script>`
   return new Response(`<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Newsletter · HILTI Passat Driver</title>
-  <style>body{display:grid;min-height:100dvh;place-items:center;margin:0;background:#101114;color:white;font:16px/1.5 system-ui}main{border-top:5px solid #e50625;width:min(78vw,440px);padding:28px;background:#1e2025}h1{font:bold italic 33px/1 sans-serif;margin-bottom:26px}small{letter-spacing:.1em}button{background:#e50625;color:white;border:0;padding:14px 21px;font:inherit;font-weight:bold;cursor:pointer}a{color:#eee}p{color:#dfdfe2}button:disabled{opacity:.45}</style></head>
-  <body><main><img width="166" alt="Andreas Boehler Studio" src="${game}studio.svg"><h1>HILTI PASSAT DRIVER</h1>
-  ${message?'<p>'+message+'</p>':form+script}<a href="${game}">Zurück zum Spiel</a></main></body></html>`,{
+  <style>
+    *{box-sizing:border-box}body{display:grid;min-height:100vh;min-height:100dvh;place-items:center;margin:0;padding:16px;background:#101114;color:white;font:16px/1.5 system-ui,sans-serif}
+    main{width:min(100%,480px);background:#1e2025;overflow:hidden;border-radius:10px}
+    img{display:block;width:100%;height:auto;border-bottom:4px solid #d2051e}
+    section{padding:clamp(18px,5vw,32px)}
+    h1{margin:0 0 16px;font:bold italic clamp(23px,6vw,32px)/1.1 Arial,sans-serif}
+    form{margin:0}button{width:100%;background:#d2051e;color:white;border:0;border-radius:5px;padding:15px 6px;font:inherit;font-weight:bold;cursor:pointer}
+    button:focus-visible,a:focus-visible{outline:3px solid white;outline-offset:3px}
+    small{display:block;margin:10px 0 0;color:#dfe0e5;text-align:center}
+    a{color:#e1e3e7;display:inline-block;padding:10px 0;margin-top:12px;font-size:14px}
+    p{margin:0 0 20px;color:#eaebef}
+  </style></head>
+  <body><main><img src="${game}newsletter-passat.jpg" width="600" height="244" alt="HILTI Passat Driver">
+    <section>
+      <h1>${message?'Newsletter':label}</h1>
+      ${message?'<p role="status">'+message+'</p>':form}
+      <a href="${game}">Zurück zum Spiel</a>
+    </section>
+  </main></body></html>`,{
     headers:{...noStore,'Content-Type':'text/html;charset=UTF-8','Content-Security-Policy':"default-src 'none'; img-src https://andreasboehlerstudio.github.io; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"}
   })
 }
@@ -49,7 +91,7 @@ async function handle(request,env){
     }
     const result=await env.DB.prepare(`UPDATE subscribers SET confirmed_at=unixepoch(),retry_at=0
       WHERE token=? AND confirmed_at IS NULL AND sent_at > unixepoch()-604800`).bind(token).run()
-    return actionPage(action,result.meta.changes?'Danke, deine Anmeldung ist bestätigt.':'Der Link wurde bereits verwendet oder ist abgelaufen.')
+    return actionPage(action,result.meta.changes?'Danke, deine Anmeldung ist bestätigt. Deine Willkommensmail folgt automatisch in wenigen Minuten.':'Der Link wurde bereits verwendet oder ist abgelaufen.')
   }
   if(action!=='subscribe')return new Response(null,{status:404})
   const site=request.headers.get('Origin')

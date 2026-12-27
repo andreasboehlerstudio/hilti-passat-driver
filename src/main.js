@@ -608,7 +608,7 @@ el('newsForm').onsubmit=async event=>{
     const reply=await subscribe(email,consent)
     el('newsForm').reset()
     hint.textContent=reply.deliveryEnabled
-      ? 'Danke! Bei einer neuen Anmeldung erhältst du eine E-Mail. Bitte bestätige sie innerhalb von sieben Tagen.'
+      ? 'Danke! Bei einer neuen Anmeldung erhältst du eine E-Mail. Öffne den Link und tippe innerhalb von 7 Tagen auf „Anmeldung bestätigen“.'
       : 'Danke! Deine Adresse ist für die Bestätigung vorgemerkt. Der Mailversand ist noch nicht aktiv.'
   }catch{
     hint.textContent='Anmeldung nicht möglich. Prüfe deine Adresse oder versuche es später erneut.'

@@ -121,6 +121,38 @@ test('there is no public subscriber list or signup status disclosure', async t =
   }
 })
 
+test('confirmation explains the web step in both versions and works without images', async t => {
+  const { subscribe, inbox, tick, request, subscriber } = fixture(t)
+  await subscribe(reader)
+  await tick()
+  const mail = inbox(reader)[0]
+  const token = actionToken(mail, '/confirm')
+  assert.match(mail.subject, /bestätige deine Anmeldung/)
+  for (const body of [mail.htmlContent, mail.textContent]) {
+    assert.ok(body.includes('HILTI Passat Driver'))
+    assert.ok(body.includes('Zur Bestätigung'))
+    assert.ok(body.includes('Anmeldung bestätigen'))
+    assert.ok(body.includes('7 Tage'))
+    assert.ok(body.includes('Aus der Entwicklung'))
+  }
+  assert.ok(mail.htmlContent.includes('href="' + base + '/confirm#' + token + '"'))
+  assert.ok(mail.htmlContent.indexOf('Zur Bestätigung') < mail.htmlContent.indexOf('Aus der Entwicklung'))
+  assert.doesNotMatch(mail.htmlContent, /<script|<form/i)
+  for (const [, src] of mail.htmlContent.matchAll(/<img[^>]*src="([^"]+)"/gi)) {
+    assert.equal(new URL(src).origin, origin)
+    assert.ok(!src.includes(token))
+  }
+  const response = await request('/confirm')
+  assert.equal(response.headers.get('referrer-policy'), 'no-referrer')
+  const page = await response.text()
+  assert.match(page, /Schritt 2 von 2/)
+  assert.match(page, /persönliche Teil deines Links fehlt/)
+  assert.ok(page.includes('method="post"'))
+  assert.equal(subscriber(reader).confirmed_at, null)
+  await tick()
+  assert.equal(inbox(reader).length, 1)
+})
+
 test('confirmation is explicit and repeat submissions never cause a second welcome', async t => {
   const { subscribe, request, inbox, act, subscriber, tick } = fixture(t)
   assert.ok((await subscribe(reader)).ok)
