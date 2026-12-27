@@ -16,7 +16,19 @@
   </header>
   <p role="status">Modell wird geladen …</p>
   <footer>
-    <div><strong>Passat Variant</strong><span>B9</span></div>
+    <label class="picker">
+      <select aria-label="Fahrzeug auswählen">
+        <option value="passat">Passat Variant B9</option>
+        <option value="car">Limousine</option>
+        <option value="wagon">Kombi</option>
+        <option value="suv">SUV</option>
+        <option value="van">Transporter</option>
+        <option value="sport">Sportwagen</option>
+        <option value="formula">Formelwagen</option>
+        <option value="truck">Sattelzug</option>
+      </select>
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 7l6 6 6-6"/></svg>
+    </label>
     <nav aria-label="Kamerawinkel">
       <button aria-pressed="true" data-view="hero">3D</button>
       <button data-view="front">Front</button>

@@ -70,10 +70,11 @@ export function studioLight(renderer,scene,car){
   contact(-.12,.18,2.3,4.82,24,.57)
   contact(0,0,1.74,4.06,5,.94)
   contact(0,0,1.93,4.46,12,.87)
-  for(const x of [-.8,.8])for(const axle of car.userData.passat.hubs){
+  const pads=shadows.children.length
+  for(const x of [-.8,.8])for(const axle of car?.userData.passat?.hubs??[]){
     const z=axle.position.z
     contact(x,z,.35,.51,33,.88)
     contact(x,z,.24,.31,12,.95)
   }
-  return {shadows,sky}
+  return {shadows,sky,tyreShadows:shadows.children.slice(pads)}
 }

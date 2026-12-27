@@ -1,3 +1,6 @@
+import { semi, livery } from './traffic-truck.js'
+import { roadCar } from './traffic-cars.js'
+import { tallCar } from './traffic-utility.js'
 import * as THREE from 'three';
 
 // Each model shares its indexed geometry across the entire traffic pool. The
@@ -6,19 +9,37 @@ const shapes = new Map();
 const carStyles = ['car', 'wagon', 'suv', 'van'];
 const paints = new Map();
 const distanceModels = new Map();
-const distanceFinish = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.39, metalness: 0.22 });
-const trim = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.68, metalness: 0.14 });
-const glass = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.11, metalness: 0.32, envMapIntensity: 1.52 });
+const distanceFinish = new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, vertexColors: true, roughness: 0.39, metalness: 0.22 });
+const trim = new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, vertexColors: true, roughness: 0.68, metalness: 0.14 });
+const glass = new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, vertexColors: true, roughness: 0.11, metalness: 0.32, envMapIntensity: 1.52 });
 // The glass and chrome share a batch. Only cool tinted panes reflect the
 // moving tree line. Model translation keeps it aligned as cars pass us.
 export function trafficReflections(trees, valley) {
   const phase = { value: 0 };
+  const metres = { value: 0 };
   glass.onBeforeCompile = shader => {
     shader.uniforms.treeRow = { value: trees };
     shader.uniforms.horizon = { value: valley };
     shader.uniforms.roadPhase = phase;
-    shader.vertexShader = 'varying vec4 pane;\n' + shader.vertexShader.replace(
-      '#include <begin_vertex>', '#include <begin_vertex>\npane = vec4(position, modelMatrix[3].z);');
+    shader.uniforms.metres=metres
+    shader.vertexShader = `
+      varying vec4 pane;
+      attribute vec2 axle;
+      uniform float metres;
+    `+shader.vertexShader.replace('#include <beginnormal_vertex>',`
+      #include <beginnormal_vertex>
+      mat2 spin=mat2(1.);
+      if(axle.x>0.){
+        float turn=(modelMatrix[3].z-metres)*sign(modelMatrix[2].z)/axle.x;
+        float c=cos(turn),s=sin(turn);
+        spin=mat2(c,s,-s,c);
+        objectNormal.yz=spin*objectNormal.yz;
+      }
+    `).replace('#include <begin_vertex>', `
+      #include <begin_vertex>
+      if(axle.x>0.)transformed.yz=spin*(transformed.yz-axle)+axle;
+      pane = vec4(transformed,modelMatrix[3].z);
+    `);
     shader.fragmentShader = `
       varying vec4 pane;
       uniform sampler2D treeRow, horizon;
@@ -42,7 +63,7 @@ export function trafficReflections(trees, valley) {
       }
     ` + '\n#include <opaque_fragment>');
   };
-  return distance => { phase.value = distance % 116 / 116; };
+  return distance => { phase.value = distance % 116 / 116; metres.value=distance; };
 }
 
 const lamps = new THREE.MeshBasicMaterial({
@@ -65,6 +86,25 @@ class Batch {
   positions = [];
   colors = [];
   indices = [];
+  axles = [];
+
+  grid(color, cols, rows, point, reverse = false) {
+    const start=this.positions.length/3, tint=new THREE.Color(color);
+    for(let j=0;j<=rows;j++)for(let i=0;i<=cols;i++){
+      const p=point(i/cols,j/rows,i,j);
+      this.positions.push(p[0],p[1],p[2]);
+      this.colors.push(tint.r,tint.g,tint.b);
+      if(i===cols||j===rows)continue;
+      const a=start+i+j*(cols+1), b=a+cols+1;
+      if(reverse)this.indices.push(a,b,a+1,b,b+1,a+1);
+      else this.indices.push(a,a+1,b,b,a+1,b+1);
+    }
+  }
+
+  path(color, points, radius, sides=5) {
+    const curve=new THREE.CatmullRomCurve3(points.map(p=>new THREE.Vector3(...p)));
+    this.add(new THREE.TubeGeometry(curve,points.length-1,radius,sides,false),color);
+  }
 
   add(geometry, color) {
     const offset = this.positions.length / 3;
@@ -173,6 +213,13 @@ class Batch {
     }
     geo.setIndex(this.indices);
     geo.computeVertexNormals();
+    if(this.axles.length){
+      const hubs=new Float32Array(this.positions.length/3*2)
+      for(const [start,end,r,z] of this.axles){
+        for(let i=start;i<end;i++){hubs[i*2]=r;hubs[i*2+1]=z}
+      }
+      geo.setAttribute('axle',new THREE.BufferAttribute(hubs,2))
+    }
     geo.computeBoundingSphere();
     return geo;
   }
@@ -238,75 +285,82 @@ function fenders({ paint, matte }, stations, front, rear, cladding = false) {
   }
 }
 
-function wheelPair({ matte, shiny, style }, z, outside, radius, width, open = false) {
-  for (const side of sides) {
-    // Rounded shoulders and a pair of bright annular highlights suggest wheels
-    // spinning at speed without requiring separate wheel transforms.
-    const tireProfile = [
-      [0, -width], [radius * 0.89, -width], [radius, -width + 0.035],
-      [radius, -0.035], [radius * 0.964, -0.007], [radius * 0.83, 0], [radius * 0.6, -0.006],
-    ].map(([r, d]) => new THREE.Vector2(r, d));
-    matte.add(new THREE.LatheGeometry(tireProfile, 20).rotateZ(-side * Math.PI / 2)
-      .translate(side * outside, radius, z), 0x141619);
-    function band(inner, outer, depth, tint) {
-      shiny.add(new THREE.RingGeometry(radius * inner, radius * outer, 20)
-        .rotateY(side * Math.PI / 2).translate(side * (outside + depth), radius, z), tint);
+// Wheels use the same material batches as the body. Only vertices marked
+// with an axle centre turn. Callipers, liners and bodywork stay fixed.
+function wheelPair({ matte, shiny, style, compact }, z, outside, radius, width, open=false) {
+  const truck=style==='truck', sport=style==='sport', steel=truck||style==='van'
+  const rim=steel?.597:sport?.756:style==='suv'?.684:open?.714:.674
+  const n=compact?(truck?12:16):(truck?24:32)
+  const tau=Math.PI*2
+  for(const side of sides){
+    const point=(r,a,d)=>[side*(outside+d),radius*(1+r*Math.cos(a)),z+radius*r*Math.sin(a)]
+    function ring(batch,tint,profile,count=n){
+      batch.grid(tint,count,profile.length-1,(u,v,i,j)=>point(profile[j][0],u*tau,profile[j][1]),side>0)
     }
-    const truck = radius > 0.45;
-    const sport = style === 'sport';
-    const steel = style === 'van' || truck;
-    const rim = steel ? 0.595 : sport ? 0.77 : style === 'suv' ? 0.7 : open ? 0.75 : 0.665;
-    band(0, rim, 0.003, open ? 0x292c33 : 0x23272b);
-    band(rim - 0.045, rim, 0.006, open ? 0x65696c : silver);
-    band(0, 0.17, 0.016, open ? 0xd8dbe2 : 0x999faa);
-    if (open) band(0.794, 0.839, 0.004, 0xffc539);
-    else if (steel) {
-      band(0.175, rim - 0.065, 0.009, 0x879099);
-      band(0, 0.19, 0.017, charcoal);
-      for (let i = 0; i < 10; i++) {
-        const a = i * Math.PI / 5;
-        shiny.add(new THREE.CircleGeometry(radius * 0.083, 6)
-          .rotateY(side * Math.PI / 2)
-          .translate(side * (outside + 0.012), radius + Math.cos(a) * radius * 0.41,
-            z + Math.sin(a) * radius * 0.41), black);
+    const bead=compact?[[.01,-width],[.92,-width],[1,-width+.034],[1,-.034],[.92,-.004],[rim,0]]:
+      [[.015,-width],[.89,-width],[.984,-width+.021],[1,-width+.044],
+       [1,-.045],[.98,-.015],[.936,-.003],[.865,0],[rim+.02,-.004],[rim,-.009]]
+    ring(matte,0x151619,bead)
+    if(!compact){
+      ring(matte,0x292a2b,[[.856,.001],[.878,.001]])
+      if(!open)for(const t of [.34,.53,.69])
+        ring(matte,0x07080b,[[1.002,-width*t-.004],[1.002,-width*t+.004]])
+    }
+    ring(shiny,0x191b21,[[0,-.013],[rim,-.013],[rim,.005]])
+    ring(shiny,open?0x383c46:0xc2c9cf,[[rim-.041,.001],[rim-.027,.011],[rim,.006]])
+    const disc=rim-.134
+    if(!steel&&!open){
+      ring(shiny,0x73767a,[[.12,-.009],[disc,-.009]])
+      if(!compact)ring(shiny,0x46494f,[[disc-.035,-.007],[disc-.019,-.007]])
+      matte.box(sport?0xf2331d:0x434a50,side*(outside-.003),radius,z+.39*radius,.008,.42*radius,.176*radius)
+    }
+    const start=shiny.positions.length/3
+    function circle(r,a,size,d,tint,k=6){
+      const [x,y,z0]=point(r,a,d)
+      shiny.grid(tint,k,1,(u,v)=>[x,y+size*radius*v*Math.cos(u*tau),z0+size*radius*v*Math.sin(u*tau)],side>0)
+    }
+    if(open){
+      ring(shiny,0x262b31,[[.03,.013],[.48,.007],[rim-.038,.001]])
+      ring(shiny,0xffd21e,[[.777,.004],[.808,.004]])
+      for(let i=0;i<8;i++){
+        const a=i*tau/8
+        shiny.quad(0x454954,point(.3,a,.012),point(.62,a+.14,.006),point(.62,a+.23,.006),point(.3,a+.18,.012))
       }
-    }
-    else {
-      // Machined split spokes with a darker bevel and a recessed brake rotor.
-      band(0.24, rim - 0.15, 0.004, sport ? 0x44484c : 0x64666a);
-      if (sport) matte.box(0xd22216, side * (outside + 0.006), radius, z + 0.157, 0.006, 0.149, 0.052);
-      const point = (r, a, depth) => [side * (outside + depth),
-        radius + radius * r * Math.cos(a), z + radius * r * Math.sin(a)];
-      const count = sport ? 7 : style === 'suv' ? 6 : 5;
-      const single = style === 'car' || style === 'suv';
-      for (let i = 0; i < count; i++) {
-        const a = i * Math.PI * 2 / count;
-        const root = point(0.13, a - 0.29, 0.015);
-        const elbow = point(0.37, a + 0.12, 0.021);
-        shiny.quad(0x9ca5af, root, point(0.36, a - 0.13, 0.021), elbow,
-          point(0.13, a + 0.29, 0.015), side < 0);
-        if (single) {
-          const offset = style === 'suv' ? 0.08 : -0.02;
-          shiny.quad(0xdde1e7, point(0.33, a - 0.14, 0.02),
-            point(rim, a + offset - 0.085, 0.008), point(rim, a + offset + 0.139, 0.008),
-            point(0.33, a + 0.124, 0.02), side < 0);
-          shiny.quad(0x505357, point(0.33, a + 0.121, 0.02),
-            point(rim, a + offset + 0.135, 0.008), point(rim, a + offset + 0.19, 0.006),
-            point(0.33, a + 0.23, 0.008), side < 0);
-        } else for (const sign of sides) {
-          const left = point(0.31, a - 0.11, 0.019);
-          const right = point(0.31, a + 0.12, 0.019);
-          const b = a + sign * (sport ? 0.155 : 0.23);
-          const p = point(rim - 0.02, b - 0.055, 0.008);
-          const q = point(rim - 0.02, b + 0.056, 0.008);
-          shiny.quad(sport ? 0x7d848d : sign > 0 ? 0xe7ebef : 0xb4bdc7, left, p, q, right, side < 0);
-          shiny.quad(0x53585e, right, q, point(rim - 0.025, b + 0.104, 0.005),
-            point(0.31, a + 0.19, 0.008), side < 0);
+    }else if(steel){
+      ring(shiny,0x8e969d,[[.10,.014],[.245,.018],[.37,-.001],[rim-.054,.002]])
+      ring(shiny,0xc0c7ca,[[.194,.021],[.255,.02]])
+      const vents=truck?10:12
+      for(let i=0;i<vents;i++)circle(.415,tau*i/vents,.073,.005,0x11151c,compact?5:9)
+    }else{
+      const count=sport?7:style==='suv'?6:5
+      const color=sport?0x8c939b:style==='wagon'?0xcbcdd3:0xe6e7ea
+      for(let i=0;i<count;i++){
+        const a=i*tau/count
+        const flare=style==='wagon'?.168:style==='suv'?.073:sport?.126:.115
+        const bias=style==='car'?.146:style==='wagon'?.038:0
+        for(const sign of sides){
+          const tip=a+sign*flare+bias
+          const w=style==='suv'?.105:sport?.04:.066
+          const root=a+sign*.085
+          const l=point(.099,root-.19,.021), r=point(.099,root+.19,.021)
+          const b=point(rim-.02,tip-w,.006), c=point(rim-.02,tip+w,.006)
+          shiny.quad(color,l,b,c,r)
+          shiny.quad(0x404550,r,c,point(rim-.027,tip+w+.058,.002),point(.135,root+.26,.007))
+          if(!compact){
+            shiny.quad(0x343b44,l,b,point(rim-.03,tip-w-.048,-.006),point(.13,root-.17,-.007))
+            shiny.quad(0xf4f5f6,l,b,point(rim-.022,tip-w*.53,.007),point(.135,root-.12,.022))
+          }
         }
-        shiny.quad(0x24282d, point(0.10, a - 0.16, 0.018), point(0.145, a - 0.16, 0.018),
-          point(0.145, a + 0.16, 0.018), point(0.10, a + 0.16, 0.018), side < 0);
       }
     }
+    ring(shiny,0x545962,[[0,.023],[.152,.022],[.178,.008]],compact?10:18)
+    circle(0,0,.098,.024,0x141820,compact?8:16)
+    circle(0,0,.05,.025,open?0xc62122:0x939ba5,8)
+    if(!compact&&!open){
+      const bolts=truck?10:5
+      for(let b=0;b<bolts;b++)circle(truck?.214:.122,b*tau/bolts,.022,.025,truck?0xe1e4e6:0x13181f)
+    }
+    shiny.axles.push([start,shiny.positions.length/3,radius,z])
   }
 }
 
@@ -362,43 +416,6 @@ function headlightGlow(lights, x, y, z, scale = 1) {
   }
 }
 
-function frontFascia(parts, w, l, sport, wagon) {
-  const { shiny, matte, lights } = parts;
-  const z = -l - 0.024;
-  const top = sport ? 0.512 : 0.708;
-  const low = sport ? 0.213 : 0.302;
-  const grilleWidth = wagon ? 0.47 : 0.429;
-  const baseWidth = wagon ? 0.389 : 0.52;
-  matte.quad(black, [-grilleWidth, top, z], [grilleWidth, top, z],
-    [baseWidth, low, z], [-baseWidth, low, z]);
-  for (let row = 0; row < 5; row++) {
-    const f = (row + 0.5) / 5;
-    const width = grilleWidth + (baseWidth - grilleWidth) * f;
-    shiny.box(row === 0 ? silver : 0x555d64, 0, top + (low - top) * f, z - 0.007,
-      width * 1.99, row === 0 ? 0.024 : 0.012, 0.008);
-  }
-  shiny.oval(silver, 0, top - 0.06, z - 0.019, 0.057, 0.057, 0.012);
-  matte.oval(charcoal, 0, top - 0.06, z - 0.029, 0.037, 0.037, 0.008);
-  plate(parts, low + (sport ? 0.109 : 0.158), z - 0.022);
-  matte.box(black, 0, low - 0.038, -l + 0.052, w * 1.531, 0.068, 0.15);
-  shiny.box(0x93989b, 0, low - 0.057, z - 0.006, w * 1.539, 0.013, 0.014);
-  for (const side of sides) {
-    const inner = side * grilleWidth;
-    const outer = side * w * 0.892;
-    const tip = top + (sport ? 0.124 : 0.085);
-    shiny.quad(0x222a30, [inner, top + 0.021, z], [outer, tip, z + 0.057],
-      [outer * 0.955, tip - 0.179, z + 0.023], [inner, top - 0.112, z], side < 0);
-    lights.quad(0xfffbe6, [inner, top, z - 0.015], [outer, tip - 0.021, z + 0.032],
-      [outer * 0.98, tip - 0.07, z + 0.018], [inner, top - 0.03, z - 0.014], side < 0);
-    lights.box(white, side * w * 0.68, top - 0.043, z - 0.012, 0.22, 0.074, 0.017);
-    lights.box(0xffe6c6, side * w * 0.789, top - 0.025, z + 0.003, 0.037, 0.096, 0.017);
-    headlightGlow(lights, side * w * 0.683, top - 0.036, z - 0.052);
-    matte.box(black, side * w * 0.696, low + 0.061, z + 0.024, 0.242, 0.153, 0.072);
-    shiny.box(0x778490, side * w * 0.696, low + 0.036, z - 0.015, 0.2, 0.017, 0.007);
-    shiny.rod(0x63686d, [side * baseWidth, low, z], [inner, top, z - 0.004], 0.012);
-  }
-}
-
 function rearSignal({ indicator }, x, y, z) {
   const core = new THREE.BoxGeometry(0.31, 0.079, 0.02).translate(x, y, z);
   indicator.add(core, 0xffb335);
@@ -419,478 +436,174 @@ function rearSignal({ indicator }, x, y, z) {
 
 // Bowed rear glazing, ceramic surround and heating wires. Small accents
 // stay in the shared close-range batches and use the exact roof rake.
-function rearScreen({ matte, shiny }, roofZ, roofY, baseZ, baseY, wiper) {
-  function surface(u, t, offset = 0) {
-    const bow = (1 - u * u) * 0.016 + offset;
-    return [u * (0.607 + t * 0.078), roofY + (baseY - roofY) * t + bow,
-      roofZ + (baseZ - roofZ) * t + bow];
-  }
-  function strip(batch, color, a, b, offset, width) {
-    for (let k = -2; k < 2; k++) {
-      const u = k * width / 2, v = (k + 1) * width / 2;
-      batch.quad(color, surface(u, b, offset), surface(v, b, offset),
-        surface(v, a, offset), surface(u, a, offset));
-    }
-  }
-  strip(matte, black, 0, 1, 0, 1.024);
-  strip(shiny, 0x182732, 0.04, 0.961, 0.004, 0.985);
-  for (let i = 1; i < 10; i++) strip(matte, 0x5c5350, i / 10, i / 10 + 0.006, 0.006, 0.957);
-  if (wiper) {
-    matte.rod(black, surface(0, 0.948, 0.017), surface(0.52, 0.829, 0.017), 0.013);
-    matte.rod(black, surface(0.145, 0.834, 0.022), surface(0.85, 0.834, 0.022), 0.012);
-  }
-}
+function tallBody({paint: body}, van, color) {
+  // Medium distance. The near model's actual LEDs remain lit here. Build the
+  // silhouettes and the lens surrounds on the same curves, in a single batch.
+  const {lerp}=THREE.MathUtils;
+  const shade=new THREE.Color(color).multiplyScalar(.69);
+  const lip=new THREE.Color(color).multiplyScalar(.36);
+  const belt=van?1.073:1.116, hood=van?.94:1.003, crest=van?1.865:1.635;
+  const nose=van?-1.494:-1.155, end=2.14;
+  const roofFront=van?-.735:-.312, roofBack=van?2.085:1.603;
+  const h=z=>z<nose?lerp(hood,belt,(z+end)/(nose+end)):lerp(belt,belt+.044,(z-nose)/(end-nose));
+  const top=van?.8:.73;
+  const side=(s,z,v,d=0)=>[s*(lerp(.88,top,v)+d),lerp(h(z),crest,v),z];
+  const screen=(f,x,v,d=0)=>{
+    const z=f>0?lerp(end,roofBack,v):lerp(nose,roofFront,v);
+    return [x*lerp(.88,top,v),lerp(h(z),crest,v)+.027*(1-x*x),
+      z+f*((f<0?.126:van?.108:.079)*(1-x*x)+d)];
+  };
+  const face=(f,x,y,d=0)=>[x*lerp(.91,.88,THREE.MathUtils.smoothstep(y,.86,h(f*end))),y,
+    f*(end+(.176-.034*x*x-.142*x**6)*(1-.18*THREE.MathUtils.smoothstep(y,.86,h(f*end)))+d)];
+  const strip=(c,f,a,b,y,t,d,n=2)=>body.grid(c,n,1,(u,v)=>face(f,lerp(a,b,u),y+v*t,d),f<0);
+  const pane=(c,f,a,b,y,t,d)=>body.grid(c,3,1,(u,v)=>screen(f,lerp(a,b,u),y+v*t,d),f<0);
+  const stamp=(f,x,y)=>{
+    const z=f*2.347;
+    const mark=(c,a,b,w,t,d)=>body.quad(c,[a,b,z+f*d],[a+w,b,z+f*d],
+      [a+w,b+t,z+f*d],[a,b+t,z+f*d],f<0);
+    mark(black,x-.281,y-.079,.562,.158,0);
+    mark(0xfafaf2,x-.261,y-.058,.522,.116,.008);
+    mark(0x1156a5,x-.258,y-.058,.047,.116,.013);
+    for(let i=0;i<6;i++)mark(charcoal,x-.19+.074*i,y-.034,.039,.068,.015);
+  };
 
-// A stepped press around the registration plate and a narrow liftgate seam.
-function hatch({ matte, shiny, paint }, z, center, top, half, sport) {
-  const lip = center + 0.084;
-  for (const side of sides) {
-    const point = (x, y, d) => [side * x, y, z + d];
-    if (!sport) {
-      paint.quad(0x9ca1aa, point(0.283, center - 0.075, 0.004), point(0.355, center - 0.095, 0.01),
-        point(0.393, lip, 0.016), point(0.283, lip, 0.005), side < 0);
-      matte.rod(0x292c30, point(half, top, 0.004), point(half - 0.041, center - 0.082, 0.004), 0.005, 4);
-      matte.rod(0x292c30, point(half - 0.041, center - 0.082, 0.004), point(0.509, center - 0.107, 0.004), 0.005, 4);
-      matte.box(0x292c30, side * 0.255, center - 0.107, z + 0.004, 0.515, 0.008, 0.009);
-      shiny.box(0xd5d7d9, side * 0.18, lip, z + 0.022, 0.065, 0.012, 0.021);
+  // Arched wheel openings and dark backs. The wheels themselves are shared
+  // with the other medium-distance vehicles.
+  const r=van?.341:.39, arch=r+.042;
+  const stations=[[-end,.22],[-1.89,.22]];
+  for(const z of [-1.406,1.408]){
+    stations.push([z-arch-.02,.22]);
+    for(let i=0;i<=6;i++){
+      const a=Math.PI*(i/6-.5);
+      stations.push([z+arch*Math.sin(a),r+arch*Math.cos(a)]);
     }
-    for (const x of [0.273, 0.536]) {
-      matte.box(0x33373b, side * x, center - 0.15, z + 0.007, 0.019, 0.019, 0.013);
+    stations.push([z+arch+.02,.22]);
+  }
+  stations.push([1.895,.22],[end,.22]);
+  for(const s of sides){
+    body.grid(color,stations.length-1,2,(u,v,i)=>{
+      const [z,y]=stations[i];
+      return [s*(v===1?.88:Math.abs(z)===end||v===0?.91:.926),lerp(y,h(z),v),z];
+    },s>0);
+    const flank=(c,a,b,y,t,d=.935)=>body.quad(c,[s*d,y,a],[s*d,y,b],[s*d,y+t,b],[s*d,y+t,a],s>0);
+    for(const z of [-1.406,1.408]){
+      flank(black,z-.453,z+.453,.18,2*r-.071,.795);
+      body.grid(charcoal,6,1,(u,v)=>{
+        const a=Math.PI*(u-.5);
+        const lip=arch-.035+.077*v;
+        return [s*.937,r+lip*Math.cos(a),z+lip*Math.sin(a)];
+      },s>0);
+    }
+    flank(charcoal,-.98,.98,.2,.16);
+    flank(van?0x494c50:silver,-.921,.921,.282,.028,.941);
+    for(const z of [-.941,.16,.954])flank(lip,z,z+.016,.357,h(z)-.357);
+    for(const z of van?[.022,.33]:[.028,.788])flank(van?black:silver,z-.09,z+.09,.924,.043);
+    body.grid(color,4,1,(u,v)=>side(s,lerp(lerp(nose,roofFront,v),lerp(end,roofBack,v),u),v),s>0);
+    const windowSide=(c,a,b,p,q,y,t,d)=>body.grid(c,1,1,(u,v)=>
+      side(s,lerp(lerp(a,p,v),lerp(b,q,v),u),y+t*v,d),s>0);
+    windowSide(windowTint,nose+.088,.12,roofFront+.044,.055,.032,.894,.013);
+    body.box(charcoal,s*.993,1.214,van?-1.104:-.865,.289,van?.179:.129,.153);
+    if(van){
+      windowSide(shade,.237,2.035,.237,2.035,.087,.792,.009);
+      for(const [a,b] of [[.28,1.235],[1.317,1.995]])windowSide(color,a,b,a,b,.124,.713,.015);
+      flank(charcoal,-.928,.925,.48,.082);
+      flank(charcoal,1.118,2.043,.988,.046);
+    }else{
+      windowSide(0x11212c,.182,1.936,.117,1.347,.044,.884,.015);
+      windowSide(black,.076,.241,.006,.178,.035,.895,.023);
+      windowSide(black,1.203,1.284,.819,.905,.044,.886,.024);
+      windowSide(silver,nose+.09,1.93,nose+.09,1.93,.028,.034,.024);
+      body.box(0x494f55,s*.631,1.656,.641,.045,.043,1.631);
+      flank(0x54101e,1.942,2.14,.954,.111,.91);
     }
   }
-}
+  body.box(black,0,.228,0,1.711,.113,4.35);
+  for(const f of sides){
+    body.grid(color,8,2,(u,v)=>face(f,u*2-1,lerp(.22,h(f*end),v)),f<0);
+    body.grid(color,8,1,(u,v)=>{
+      const x=u*2-1;
+      return v?screen(f,x,0):face(f,x,h(f*end));
+    },f<0);
+    body.grid(color,6,1,(u,v)=>screen(f,u*2-1,v),f<0);
+    strip(charcoal,f,-1,1,.214,van?.221:.186,.016,8);
+    for(const s of sides){
+      const z=van?1.792:1.849;
+      const a=f*z,b=f*end,t=van?.435:.4;
+      body.quad(charcoal,[s*.94,.212,a],[s*.94,.212,b],[s*.94,t,b],[s*.94,.37,a],s===f);
+      body.quad(charcoal,[s*.94,.212,b],face(f,s,.212,.016),face(f,s,t,.016),[s*.94,t,b],s===f);
+    }
+  }
+  body.grid(color,6,2,(u,v)=>{
+    const a=screen(-1,2*u-1,1),b=screen(1,2*u-1,1);
+    return [a[0],a[1]+.042*(1-4*(u-.5)**2)*Math.sin(v*Math.PI),lerp(a[2],b[2],v)];
+  },true);
+  pane(windowTint,-1,-.923,.923,.045,.875,.016);
+  strip(black,-1,-.543,.543,van?.566:.394,van?.298:.529,.022,6);
+  strip(black,-1,-.68,.68,.283,.158,.037,6);
+  if(van){
+    for(const y of [.644,.716,.802])strip(silver,-1,-.537,.537,y,.027,.039,4);
+  }else{
+    for(let i=-5;i<=5;i++)strip(0x848b93,-1,.088*i-.014,.088*i+.014,.42,.471,.039,1);
+  }
+  for(const s of sides){
+    strip(0x171c22,-1,s*.512,s*.998,van?.712:.771,.175,.032,5);
+    strip(0xfff3d9,-1,s*.58,s*.862,van?.763:.825,.049,.043);
+    strip(black,-1,s*.688,s*.929,.384,.225,.033);
+  }
+  strip(silver,-1,-.069,.069,.691,.117,.052);
+  stamp(-1,0,.523);
 
-// Taper the rear lens into the quarter panel. Each body shape has a distinct
-// light signature visible from a distance, and stepped optics at close range.
-function tailGuide({ shiny, lights }, side, width, y, z, wagon, sport) {
-  const p = (x, h, d) => [x * width * side, y + h, z + d];
-  function band(batch, color, x1, x2, lower, upper, rise, d, wrap = 0) {
-    batch.quad(color, p(x1, lower, d), p(x2, lower + rise, d - wrap),
-      p(x2, upper + rise, d - wrap), p(x1, upper, d), side < 0);
+  if(van){
+    for(const [a,b] of [[-.797,.132],[.235,.797]]){
+      pane(black,1,a,b,.057,.824,.013);
+      pane(windowTint,1,a+.029,b-.029,.089,.751,.027);
+      pane(black,1,a+.056,b-.138,.143,.032,.039);
+    }
+    for(const x of [-.836,.18,.836]){
+      strip(lip,1,x-.011,x+.011,.457,.66,.012,1);
+      pane(lip,1,x-.011,x+.011,0,.961,.012);
+    }
+    pane(lip,1,-.82,.82,.948,.023,.021);
+    for(const s of sides){
+      body.grid(0x500d1a,1,2,(u,v)=>{
+        const q=.843+.154*u;
+        return [s*q*(.893-.057*v),.704+.851*v,2.164+.483*(1-q)-.025*v];
+      },s<0);
+      body.grid(0x430b17,2,2,(u,v)=>{
+        const x=u===0?.997*(.893-.057*v):.942-.094*v;
+        return [s*x,.704+.851*v,(u===1?2.092:2.16545)-.025*v];
+      },s<0);
+      strip(0xb9c0c6,1,s*.724,s*.87,.57,.047,.023);
+      pane(0x4b4d52,1,s*.731,s*.893,.714,.055,.023);
+    }
+    strip(black,1,-.677,.022,.861,.063,.024,4);
+    strip(0xbfc6cf,1,-.059,.059,.931,.115,.025);
+    stamp(1,-.305,.756);
+  }else{
+    pane(0x142230,1,-.903,.903,.053,.847,.015);
+    pane(black,1,-.103,.591,.128,.039,.033);
+    body.box(charcoal,0,1.631,1.751,1.406,.047,.226);
+    strip(0x190f16,1,-.954,.954,.949,.132,.019,10);
+    for(const s of sides){
+      strip(0x600f19,1,s*.422,s*.993,.924,.164,.035,6);
+      strip(black,1,s*.587,s*.922,.405,.071,.02,3);
+      strip(0x868a91,1,s*.535,s*.881,.249,.115,.036,3);
+      strip(black,1,s*.567,s*.847,.274,.062,.047,3);
+    }
+    strip(silver,1,-.058,.058,.956,.118,.043);
+    strip(black,1,-.357,.357,.792,.035,.028);
+    stamp(1,0,.69);
   }
-  const pitch = wagon ? -0.024 : 0.031;
-  const tip = sport ? 0.89 : 0.891;
-  const inner = wagon ? 0.26 : sport ? 0.4 : 0.335;
-  band(shiny, 0x3f0714, inner - 0.035, tip, -0.067, 0.071, pitch, 0.02);
-  band(shiny, 0x591021, tip, 0.994, -0.067 + pitch, 0.071 + pitch, 0.017, 0.02, 0.134);
-  band(lights, 0xff293a, inner, tip, 0.025, 0.051, pitch, 0.027);
-  band(lights, 0xff9b86, inner, tip, 0.036, 0.043, pitch, 0.031);
-  band(lights, 0xec1026, tip, 0.999, 0.024 + pitch, 0.052 + pitch, 0.017, 0.027, 0.132);
-  for (let j = 0; j < (sport ? 5 : 3); j++) {
-    const x = tip - 0.08 - j * (sport ? 0.075 : 0.101);
-    const h = pitch * (x - inner) / (tip - inner);
-    const skew = wagon ? 0 : 0.024;
-    lights.quad(0xf40c20, p(x, h - 0.052, 0.029), p(x + 0.047, h - 0.052, 0.029),
-      p(x + 0.047 + skew, h + 0.013, 0.029), p(x + skew, h + 0.013, 0.029), side < 0);
-  }
-  if (!sport) band(lights, 0xff3445, inner + 0.052, tip, -0.053, -0.038, pitch, 0.028);
-}
-
-function roadCar(parts, sport, wagon) {
-  const { paint, matte, shiny, lights } = parts;
-  const w = sport ? 1 : 0.93;
-  const l = sport ? 2.35 : 2.30;
-  const sill = sport ? 0.13 : 0.19;
-  const belt = sport ? 0.796 : 0.977;
-  const roof = sport ? 1.206 : wagon ? 1.513 : 1.435;
-  const roofEnd = sport ? 0.457 : wagon ? 1.603 : 0.789;
-  const glassEnd = wagon ? 2.09 : sport ? 1.48 : 1.811;
-  const roofWidth = sport ? 0.584 : 0.676;
-
-  fenders(parts, [
-    [-l, w * 0.79, sill + 0.095, belt - (sport ? 0.295 : 0.23)],
-    [-l + 0.12, w * 0.935, sill + 0.03, belt - (sport ? 0.255 : 0.185)],
-    [-l + 0.38, w * 0.99, sill, belt - (sport ? 0.183 : 0.114)],
-    [-1.47, w, sill, belt - 0.046, w * 0.841],
-    [-0.88, w * 0.978, sill, belt],
-    [0.50, w * (sport ? 0.924 : 0.97), sill, belt + 0.015],
-    [1.43, w, sill, belt + (sport ? 0.127 : 0.055), w * 0.865],
-    [l - 0.34, w * 0.995, sill + 0.015, belt + 0.05],
-    [l - 0.11, w * 0.95, sill + 0.047, belt + 0.04],
-    [l - 0.025, w * 0.902, sill + 0.071, belt + 0.018],
-    [l, w * 0.86, sill + 0.095, belt - 0.036],
-  ], 0.336, 0.345);
-  // Greenhouse and roof lid follow the same shoulder line.
-  shiny.hull(windowTint, [
-    [sport ? -1.392 : -1.23, w * 0.83, belt - 0.08, belt - 0.005],
-    [-1.04, w * 0.9, belt - 0.06, belt + 0.076],
-    [-0.32, roofWidth + 0.13, belt - 0.04, roof - 0.053, roofWidth],
-    [-0.08, roofWidth + 0.14, belt - 0.04, roof - 0.008, roofWidth],
-    [roofEnd, roofWidth + 0.14, belt - 0.025, roof - 0.046, roofWidth - 0.03],
-    [glassEnd, w * 0.835, belt - 0.02, belt + (sport ? 0.135 : 0.06)],
-  ]);
-  paint.hull(white, [
-    [-0.37, roofWidth - 0.03, roof - 0.09, roof - 0.044],
-    [-0.07, roofWidth + 0.02, roof - 0.052, roof + 0.018],
-    [roofEnd - 0.2, roofWidth, roof - 0.047, roof + 0.012],
-    [roofEnd + 0.085, roofWidth - 0.02, roof - 0.105, roof - 0.033],
-  ]);
-  matte.box(charcoal, 0, sill, 0, 1.62, 0.084, 3.59);
-  frontFascia(parts, w, l, sport, wagon);
-  matte.box(charcoal, 0, sill + 0.115, l, w * 1.63, 0.16, 0.025);
-  matte.box(black, 0, belt - 0.167, l + 0.001, sport ? 1.72 : 1.45, sport ? 0.202 : 0.052, 0.022);
-  if (sport) {
-    matte.box(black, 0, 0.97, 2.18, 1.82, 0.036, 0.22, -0.14);
-    shiny.box(0x282e37, 0, 0.889, 1.743, 1.196, 0.031, 0.744, 0.143);
-    for (let i = 0; i < 6; i++) {
-      matte.box(black, 0, 0.96 - 0.014 * i, 1.47 + i * 0.098, 1.14, 0.034, 0.071, 0.32);
-    }
-    lights.box(red, 0, belt - 0.108, l + 0.02, 1.68, 0.022, 0.01);
-    matte.box(charcoal, 0, 0.423, l, 1.375, 0.166, 0.034);
-    for (let i = -3; i <= 3; i++) matte.box(black, i * 0.122, 0.19, 2.25, 0.023, 0.147, 0.22);
-  } else {
-    shiny.oval(silver, 0, belt - 0.167, l + 0.013, 0.061, 0.053, 0.014);
-    shiny.box(silver, 0, sill + 0.235, l, 1.49, 0.017, 0.02);
-    matte.box(0x32353a, 0, belt - 0.29, l + 0.003, 0.684, 0.028, 0.046);
-    paint.box(white, 0, belt + 0.019, l - 0.059, 1.553, 0.043, 0.137, -0.105);
-    if (wagon) {
-      matte.box(black, 0, roof - 0.067, roofEnd + 0.111, 1.244, 0.05, 0.164);
-      lights.box(red, 0, roof - 0.067, roofEnd + 0.195, 0.416, 0.019, 0.012);
-    }
-  }
-  for (const side of sides) {
-    const x = side * w;
-    paint.rod(white, [x * 0.896, belt - 0.024, -1.087], [side * roofWidth, roof - 0.063, -0.326], 0.042);
-    paint.rod(white, [x * 0.81, belt + (sport ? 0.081 : 0.043), glassEnd], [side * roofWidth, roof - 0.068, roofEnd], 0.061, 8);
-    if (!sport) {
-      matte.rod(black, [side * 0.815, belt + 0.031, wagon ? 1.15 : 0.994],
-        [side * 0.79, roof - 0.11, wagon ? 1.035 : 0.801], wagon ? 0.026 : 0.016);
-      shiny.rod(silver, [x * 0.87, belt + 0.022, -1.085], [side * 0.748, roof - 0.051, -0.304], 0.011);
-      shiny.rod(silver, [side * 0.748, roof - 0.051, -0.304], [side * 0.739, roof - 0.063, roofEnd], 0.01);
-    }
-    matte.rod(black, [side * (roofWidth + 0.14), belt, 0.19], [side * (roofWidth + 0.125), roof - 0.1, 0.19], 0.039);
-    shiny.rod(silver, [x * 0.905, belt - 0.02, -1.01], [x * 0.89, belt + 0.037, glassEnd - 0.12], 0.011);
-    matte.rod(black, [x * 0.87, belt, -0.90], [x * 1.089, belt + 0.087, -0.945], 0.025);
-    paint.oval(white, x * 1.065, belt + 0.102, -0.954, 0.12, 0.064, 0.093);
-    shiny.oval(0x667488, x * 1.065, belt + 0.102, -0.899, 0.107, 0.047, 0.04);
-    if (sport) {
-      matte.box(black, side * 0.47, 0.89, 2.18, 0.054, 0.195, 0.088);
-      matte.box(black, side * 0.9, 0.969, 2.18, 0.022, 0.14, 0.25);
-      matte.box(black, side * 0.956, 0.193, 0, 0.102, 0.073, 2.079);
-      matte.quad(black, [side * 0.952, 0.277, 0.695], [side * 0.955, 0.662, 0.048],
-        [side * 0.986, 0.736, 1.056], [side * 0.965, 0.316, 0.955], side < 0);
-      paint.rod(white, [side * 0.966, 0.267, 0.645], [side * 0.966, 0.652, 0.024], 0.037);
-      for (const z of [-1.392, 1.408]) {
-        paint.oval(white, side * 0.843, z < 0 ? 0.657 : 0.813, z, 0.144, 0.116, 0.531);
-      }
-      for (const x of [0.488, 0.694]) {
-        shiny.oval(silver, side * x, 0.417, l + 0.022, 0.083, 0.067, 0.021);
-        matte.oval(black, side * x, 0.417, l + 0.04, 0.068, 0.052, 0.018);
-      }
-    } else {
-      for (const z of [-0.035, 0.928]) shiny.box(silver, x * 0.973, 0.838, z, 0.022, 0.026, 0.18);
-      shiny.box(0x686b70, x * 0.973, 0.304, 0, 0.053, 0.022, 2.152);
-      lights.box(0xe82921, x * 0.724, 0.48, l + 0.005, 0.183, 0.019, 0.011);
-      if (wagon) shiny.rod(silver, [x * 0.627, roof + 0.022, -0.17], [x * 0.623, roof + 0.016, 1.575], 0.022);
-    }
-    tailGuide(parts, side, w, belt - 0.158, l, wagon, sport);
-    if (!sport) {
-      shiny.oval(silver, x * 0.636, sill + 0.12, l + 0.014, 0.119, 0.054, 0.021);
-      matte.oval(black, x * 0.636, sill + 0.12, l + 0.028, 0.098, 0.041, 0.017);
-    }
-  }
-  if (!sport) rearScreen(parts, roofEnd + 0.025, roof - 0.045, glassEnd, belt + 0.06, wagon);
-  hatch(parts, l, belt - 0.38, belt - 0.035, 0.675, sport);
-  plate(parts, belt - 0.38, l + (sport ? 0.027 : 0.011));
-  rearSignal(parts, w * 0.695, belt - 0.16, l + 0.052);
-  wheelPair(parts, -1.406, w + 0.017, 0.336, 0.232);
-  wheelPair(parts, 1.408, w + 0.017, 0.345, sport ? 0.31 : 0.237);
-}
-
-function curtainSide({ matte, shiny, paint, lights }, side) {
-  const start = -5.38;
-  const end = 8.101;
-  const straps = 20;
-  const pitch = (end - start) / straps;
-  const outward = side < 0;
-  const depths = [1.223, 1.266, 1.251, 1.272, 1.223];
-  const shades = [0xd6d7da, 0xeeede8, 0xf0f0ee, 0xdfded9];
-  const heights = [1.179, 1.555, 3.557, 3.903];
-  for (let i = 0; i < straps; i++) {
-    const z = start + i * pitch;
-    for (let j = 0; j < 4; j++) {
-      const fold = (column, row) => {
-        const offset = column % 4 === 0 ? 0 : 0.081 * Math.sin(i * 1.73 + row + column);
-        const x = depths[column] - (row === 0 || row === 3 ? 0.02 : 0);
-        return [side * x, heights[row], z + column * pitch / 4 + offset];
-      };
-      for (let row = 0; row < 3; row++) {
-        matte.quad(shades[j], fold(j, row), fold(j, row + 1),
-          fold(j + 1, row + 1), fold(j + 1, row), outward);
-      }
-    }
-    const x = side * 1.273;
-    matte.quad(charcoal, [x, 1.163, z - 0.032], [x, 1.502, z - 0.032],
-      [x, 1.502, z + 0.032], [x, 1.163, z + 0.032], outward);
-    shiny.box(0x9ca3aa, side * 1.279, 1.296, z, 0.027, 0.091, 0.081);
-    if (i % 2 === 0) lights.box(0xffa628, side * 1.281, 1.101, z + 0.14, 0.019, 0.065, 0.158);
-  }
-  for (const z of [start, end]) matte.box(0x71777e, side * 1.258, 2.535, z, 0.049, 2.783, 0.086);
-  matte.box(0xc3c6c7, side * 1.263, 1.118, 1.367, 0.023, 0.106, 13.54);
-  matte.box(0x343b44, side * 1.267, 3.854, 1.367, 0.03, 0.112, 13.54);
-
-  // Two swept livery bands with a slim pinstripe below the curtain rail.
-  for (const [material, tint, y, height] of [
-    [matte, 0x25445e, 2.066, 0.307], [matte, 0xd89032, 1.964, 0.069], [paint, white, 3.682, 0.104],
-  ]) {
-    const x = side * 1.276;
-    const rise = y > 3 ? 0 : 0.74;
-    const points = [[-5.31, y], [-1.242, y], [0.549, y + rise], [8.037, y + rise]];
-    for (let k = 1; k < points.length; k++) {
-      const [a, u] = points[k - 1];
-      const [b, v] = points[k];
-      material.quad(tint, [x, u, a], [x, u + height, a], [x, v + height, b], [x, v, b], outward);
-    }
-  }
-}
-
-// Shared wheelbase and collision envelope, distinct upper bodies. The distant
-// model uses the same profile stations to avoid a visible roofline jump.
-function tallBody({ paint, matte, shiny }, van, color, reduced) {
-  const hood = van ? 0.929 : 0.993;
-  const belt = van ? 1.071 : 1.117;
-  const base = [
-    [-2.30, 0.78, 0.298, hood - 0.055], [-2.186, 0.898, 0.244, hood],
-    [-1.479, 0.93, 0.223, belt - 0.047], [-0.672, 0.911, 0.228, belt],
-    [1.435, 0.93, 0.225, belt + 0.037], [2.149, 0.915, 0.259, belt + 0.044],
-    [2.294, 0.848, 0.312, belt + 0.007],
-  ];
-  if (reduced) paint.hull(color, base, true);
-  else {
-    const radius = van ? 0.341 : 0.394;
-    fenders({ paint, matte }, base, radius, radius, true);
-  }
-  if (van) {
-    shiny.hull(windowTint, [
-      [-1.582, 0.808, 0.979, 1.031], [-1.418, 0.882, 1.02, 1.188],
-      [-0.764, 0.862, 1.036, 1.803], [-0.473, 0.859, 1.034, 1.858],
-      [0.238, 0.865, 1.055, 1.876],
-    ], reduced);
-    paint.hull(color, [
-      [0.198, 0.862, 1.043, 1.897], [0.321, 0.894, 1.037, 1.929],
-      [2.035, 0.894, 1.054, 1.926], [2.207, 0.863, 1.052, 1.907],
-      [2.273, 0.818, 1.046, 1.836],
-    ], reduced);
-    paint.hull(color, [
-      [-0.875, 0.721, 1.743, 1.776], [-0.632, 0.786, 1.785, 1.895],
-      [-0.303, 0.805, 1.819, 1.934], [0.388, 0.817, 1.833, 1.938],
-    ], reduced);
-    matte.box(0x272d32, 0, 0.363, 2.238, 1.774, 0.229, 0.147);
-    matte.box(0x303235, 0.128, 1.141, 2.293, 0.023, 1.337, 0.016);
-    matte.box(charcoal, 0, 1.806, 2.275, 1.521, 0.022, 0.019);
-    matte.box(charcoal, 0, 0.868, 2.292, 0.711, 0.076, 0.049);
-  } else {
-    shiny.hull(windowTint, [
-      [-1.204, 0.8, 1.024, 1.104], [-1.035, 0.854, 1.037, 1.202],
-      [-0.34, 0.832, 1.061, 1.658, 0.691], [-0.101, 0.846, 1.068, 1.713, 0.712],
-      [1.228, 0.847, 1.09, 1.694, 0.711], [1.659, 0.828, 1.102, 1.603, 0.674],
-      [2.191, 0.796, 1.113, 1.163],
-    ], reduced);
-    matte.hull(0x15191e, [
-      [-0.385, 0.694, 1.615, 1.649], [-0.114, 0.724, 1.655, 1.738],
-      [1.288, 0.722, 1.629, 1.717], [1.772, 0.711, 1.59, 1.655],
-    ], reduced);
-    matte.box(charcoal, 0, 1.009, 2.278, 1.69, 0.165, 0.061);
-    matte.box(charcoal, 0, 0.374, 2.246, 1.748, 0.191, 0.137);
-    shiny.box(silver, 0, 0.312, 2.307, 1.311, 0.088, 0.045);
-  }
-  matte.box(charcoal, 0, 0.244, 0, 1.674, 0.101, 3.211);
-  matte.box(black, 0, 0.633, -2.296, van ? 1.246 : 0.991, van ? 0.358 : 0.524, 0.045);
-}
-
-function tallCar(parts, van) {
-  const { paint, matte, shiny, lights } = parts;
-  tallBody(parts, van, white, false);
-  const belt = van ? 1.071 : 1.117;
-  const radius = van ? 0.341 : 0.394;
-  const lampHeight = van ? 0.755 : 0.836;
-  const plateHeight = van ? 0.736 : 0.771;
-  plate(parts, plateHeight, 2.306);
-  plate(parts, 0.515, -2.335);
-  matte.box(0x202327, 0, 0.341, -2.273, 1.686, 0.183, 0.112);
-  shiny.box(silver, 0, 0.279, -2.329, 1.386, 0.026, 0.021);
-  if (van) {
-    for (const y of [0.624, 0.701, 0.779]) shiny.box(0x989da1, 0, y, -2.322, 1.129, 0.018, 0.012);
-    lights.box(red, 0, 1.852, 2.272, 0.351, 0.037, 0.022);
-    matte.box(black, -0.116, 1.01, 2.301, 0.218, 0.049, 0.033);
-    for (const [x, width] of [[-0.296, 0.758], [0.426, 0.493]]) {
-      matte.box(0x333943, x, 1.445, 2.277, width, 0.568, 0.012);
-      shiny.box(0x1b2b35, x, 1.445, 2.285, width - 0.044, 0.533, 0.011);
-      matte.box(0x272d33, x, 1.197, 2.299, width * 0.71, 0.024, 0.016);
-      lights.box(0x9c2121, x, 0.38, 2.315, 0.192, 0.032, 0.009);
-    }
-    for (const x of [-0.726, 0.726]) matte.box(charcoal, x, 1.151, 2.295, 0.016, 1.338, 0.016);
-  } else {
-    for (let i = -6; i <= 6; i++) shiny.box(0x737982, 0.073 * i, 0.711, -2.324, 0.019, 0.344, 0.011);
-    shiny.box(silver, 0, 0.889, -2.327, 1.026, 0.024, 0.026);
-    shiny.oval(silver, 0, 1.011, 2.316, 0.061, 0.049, 0.015);
-    matte.box(black, 0, 0.867, 2.301, 0.588, 0.038, 0.031);
-    rearScreen(parts, 1.693, 1.596, 2.192, 1.163, true);
-    hatch(parts, 2.295, plateHeight, 1.114, 0.712, false);
-    matte.box(black, 0, 1.604, 1.745, 1.368, 0.042, 0.211, 0.082);
-    lights.box(red, 0, 1.629, 1.778, 0.411, 0.025, 0.018);
-  }
-  shiny.oval(silver, 0, 0.724, -2.343, 0.067, 0.065, 0.017);
-  for (const side of sides) {
-    const screenBase = van ? -1.517 : -1.157;
-    const mirrorZ = screenBase + 0.218;
-    paint.rod(white, [side * 0.826, belt - 0.035, screenBase],
-      [side * 0.736, van ? 1.812 : 1.666, van ? -0.701 : -0.333], 0.051);
-    matte.rod(black, [side * 0.831, belt, mirrorZ], [side * 0.98, belt + 0.124, mirrorZ], 0.038);
-    matte.oval(charcoal, side * 1.013, belt + 0.134, mirrorZ, 0.132, van ? 0.116 : 0.067, 0.088);
-    shiny.oval(0x6c7985, side * 1.014, belt + 0.134, mirrorZ + 0.058, 0.109, van ? 0.096 : 0.051, 0.038);
-    matte.box(charcoal, side * 0.91, 0.304, 0, 0.047, 0.136, 2.111);
-    shiny.box(0x9ea5ae, side * 0.937, 0.275, 0, 0.015, 0.029, 2.027);
-    matte.box(black, side * 0.69, lampHeight, -2.303, 0.413, 0.136, 0.042);
-    lights.box(0xfff3db, side * 0.664, lampHeight, -2.329, 0.23, 0.065, 0.014);
-    lights.box(white, side * 0.698, lampHeight + 0.052, -2.33, 0.371, 0.026, 0.014);
-    lights.box(white, side * 0.858, lampHeight - 0.01, -2.33, 0.026, 0.136, 0.014);
-    headlightGlow(lights, side * 0.68, lampHeight, -2.36);
-    matte.box(0x171b22, side * 0.711, 0.466, -2.291, 0.209, 0.217, 0.063);
-    shiny.box(silver, side * 0.715, 0.402, -2.325, 0.151, 0.019, 0.014);
-    lights.box(0xffefd4, side * 0.734, 0.536, -2.329, 0.107, 0.022, 0.009);
-    if (van) {
-      // Stamped cargo panel, sliding door guide, split rear doors and hinges.
-      matte.box(0x34383b, side * 0.925, 0.613, 0.139, 0.023, 0.091, 1.969);
-      matte.box(charcoal, side * 0.916, 1.005, 1.549, 0.024, 0.038, 1.279);
-      matte.box(charcoal, side * 0.903, 1.233, 0.221, 0.016, 1.092, 0.012);
-      matte.box(charcoal, side * 0.903, 1.233, 1.326, 0.016, 1.092, 0.012);
-      matte.box(charcoal, side * 0.915, 0.933, 0.037, 0.021, 0.042, 0.17);
-      matte.box(charcoal, side * 0.915, 0.933, 0.394, 0.021, 0.042, 0.17);
-      matte.box(0x34383b, side * 0.91, 0.94, 1.684, 0.037, 0.038, 0.484);
-      for (const x of [0.18, 0.45, 0.673]) {
-        paint.rod(white, [side * x, 1.933, -0.298], [side * x, 1.923, 1.944], 0.017);
-      }
-      paint.quad(0xdadada, [side * 0.899, 1.19, 0.283], [side * 0.899, 1.737, 0.283],
-        [side * 0.899, 1.737, 1.263], [side * 0.899, 1.19, 1.263], side < 0);
-      shiny.box(0x521723, side * 0.804, 1.12, 2.276, 0.113, 0.703, 0.079);
-      for (const y of [0.881, 1.017, 1.322, 1.413]) lights.box(red, side * 0.804, y, 2.318, 0.084, 0.074, 0.017);
-      lights.box(0xffddbc, side * 0.804, 1.184, 2.32, 0.071, 0.061, 0.014);
-      for (const y of [0.671, 1.65]) shiny.box(0x888a90, side * 0.728, y, 2.305, 0.135, 0.049, 0.025);
-    } else {
-      for (const z of [0.178, 1.011]) {
-        matte.rod(black, [side * 0.848, 1.106, z], [side * 0.792, 1.63, z - 0.066], 0.045);
-        shiny.box(silver, side * 0.919, 0.935, z - 0.197, 0.028, 0.023, 0.163);
-      }
-      shiny.rod(silver, [side * 0.848, 1.099, -1.048], [side * 0.84, 1.145, 1.92], 0.015);
-      shiny.rod(silver, [side * 0.653, 1.737, -0.177], [side * 0.651, 1.718, 1.428], 0.021);
-      paint.rod(white, [side * 0.747, 1.632, 1.482], [side * 0.805, 1.131, 2.115], 0.093);
-      shiny.box(0x48111f, side * 0.777, 0.925, 2.297, 0.109, 0.308, 0.054);
-      for (let j = 0; j < 4; j++) {
-        const x = 0.35 + j * 0.106;
-        lights.quad(0xff1a29, [side * x, 0.982, 2.326], [side * (x + 0.072), 0.982, 2.326],
-          [side * (x + 0.097), 1.011, 2.326], [side * (x + 0.025), 1.011, 2.326], side < 0);
-      }
-      lights.box(red, side * 0.573, 1.034, 2.319, 0.471, 0.026, 0.013);
-      lights.box(red, side * 0.791, 0.941, 2.329, 0.034, 0.222, 0.013);
-      lights.box(0xff7954, side * 0.753, 0.964, 2.329, 0.014, 0.129, 0.013);
-      lights.box(red, side * 0.702, 0.494, 2.303, 0.198, 0.025, 0.013);
-      shiny.oval(silver, side * 0.647, 0.363, 2.327, 0.121, 0.058, 0.024);
-      matte.oval(black, side * 0.647, 0.363, 2.346, 0.102, 0.043, 0.014);
-    }
-  }
-  wheelPair(parts, -1.406, 0.945, radius, 0.231);
-  wheelPair(parts, 1.408, 0.945, radius, 0.231);
-  rearSignal(parts, van ? 0.779 : 0.666, van ? 1.183 : 1.007, 2.354);
-}
-
-function semi(parts) {
-  const { paint, matte, shiny, lights } = parts;
-  const enamel = 0xf1f1ee;
-  matte.box(charcoal, 0, 0.846, -5.3, 1.84, 0.33, 5.57);
-  matte.hull(enamel, [
-    [-8.2, 1.06, 0.38, 2.92], [-8.01, 1.2, 0.31, 3.28],
-    [-7.55, 1.239, 0.31, 3.65], [-6.91, 1.239, 0.31, 3.918],
-    [-5.62, 1.225, 0.41, 3.96],
-  ]);
-  matte.box(black, 0, 2.421, -8.169, 2.224, 1.095, 0.213, 0.138);
-  shiny.box(windowTint, 0, 2.437, -8.207, 2.107, 0.93, 0.168, 0.138);
-  matte.box(0x242e39, 0, 2.927, -8.14, 2.277, 0.165, 0.306, 0.15);
-  matte.box(0x1d2126, 0, 1.394, -8.2, 1.773, 0.86, 0.085);
-  matte.box(black, 0, 0.668, -8.206, 1.479, 0.49, 0.077);
-  for (let i = 0; i < 6; i++) {
-    const upper = i >= 2;
-    shiny.box(upper ? 0x888f97 : 0x51565b, 0, 0.502 + i * 0.225, -8.246,
-      upper ? 1.734 : 1.408, upper ? 0.062 : 0.043, 0.032);
-  }
-  matte.box(0xd5d6d5, 0, 0.932, -8.253, 2.229, 0.113, 0.064);
-  paint.box(white, 0, 1.811, -8.285, 2.194, 0.116, 0.062);
-  matte.box(0x212933, 0, 0.355, -8.183, 2.198, 0.116, 0.167);
-  shiny.oval(silver, 0, 1.554, -8.277, 0.164, 0.162, 0.042);
-  matte.oval(charcoal, 0, 1.554, -8.306, 0.122, 0.121, 0.024);
-  plate(parts, 0.663, -8.272);
-  matte.box(0x4c5158, 0, 1.025, 1.37, 2.46, 0.216, 13.5);
-  matte.box(enamel, 0, 2.523, 1.359, 2.371, 2.78, 13.527);
-  matte.box(silver, 0, 3.939, 1.359, 2.55, 0.065, 13.617);
-  matte.box(0x494e54, 0, 2.53, 8.127, 2.51, 2.784, 0.021);
-  matte.box(0xbfc6cc, 0, 0.43, 8.035, 2.423, 0.162, 0.14);
-  matte.box(silver, 0, 1.123, 8.147, 2.5, 0.047, 0.061);
-  matte.box(0x8c979e, 0, 3.891, 8.162, 2.446, 0.083, 0.031);
-  matte.box(0xb91d29, 0, 3.829, 8.175, 2.38, 0.033, 0.019);
-  matte.box(0xd2d3d4, 0, 0.422, 8.096, 2.369, 0.062, 0.044);
-  for (const side of sides) {
-    curtainSide(parts, side);
-    matte.box(black, side * 1.224, 2.382, -7.273, 0.042, 0.941, 1.492);
-    shiny.box(windowTint, side * 1.244, 2.382, -7.273, 0.039, 0.842, 1.379);
-    matte.box(charcoal, side * 1.255, 2.382, -6.901, 0.042, 0.908, 0.064);
-    matte.box(charcoal, side * 1.248, 1.655, -6.696, 0.034, 0.07, 0.261);
-    matte.box(black, side * 1.363, 2.461, -7.901, 0.172, 0.676, 0.234);
-    matte.box(charcoal, side * 1.266, 2.735, -7.908, 0.303, 0.075, 0.08);
-    shiny.box(0x272d32, side * 0.967, 0.664, -8.204, 0.455, 0.403, 0.131);
-    lights.box(0xfff0d7, side * 0.959, 0.693, -8.277, 0.32, 0.117, 0.024);
-    lights.box(white, side * 0.954, 0.809, -8.278, 0.41, 0.039, 0.022);
-    lights.box(white, side * 1.138, 0.684, -8.276, 0.039, 0.264, 0.022);
-    lights.box(0xffac37, side * 1.099, 0.532, -8.278, 0.126, 0.04, 0.022);
-    lights.box(0xfff3d9, side * 0.979, 2.96, -8.309, 0.177, 0.046, 0.037);
-    headlightGlow(lights, side * 0.961, 0.711, -8.33, 1.16);
-    matte.rod(black, [side * 0.119, 1.985, -8.371], [side * 0.956, 2.066, -8.356], 0.015);
-    for (const z of [-6.963, -3.584, 4.197, 5.406, 6.615]) {
-      matte.add(new THREE.RingGeometry(0.511, 0.592, 14, 1, -0.126, Math.PI + 0.252)
-        .rotateY(side * Math.PI / 2).translate(side * 1.255, 0.498, z), charcoal);
-    }
-    matte.box(0x555c63, side * 1.152, 0.705, -4.979, 0.189, 0.636, 1.544);
-    matte.box(0x9d9fa1, side * 1.154, 0.664, -4.979, 0.201, 0.523, 1.411);
-    for (const z of [-5.46, -4.5]) matte.box(charcoal, side * 1.245, 0.664, z, 0.033, 0.528, 0.072);
-    for (const z of [-1.915, 0.419, 3.187]) matte.box(charcoal, side * 1.151, 0.721, z, 0.067, 0.626, 0.066);
-    for (const y of [0.509, 0.766]) matte.box(silver, side * 1.186, y, 0.684, 0.091, 0.138, 5.5);
-    matte.box(charcoal, side * 0.962, 0.476, 7.259, 0.56, 0.721, 0.093);
-    matte.box(enamel, side * 0.618, 2.52, 8.143, 1.199, 2.695, 0.021);
-    matte.box(0xb91d29, side * 1.199, 2.496, 8.167, 0.034, 2.692, 0.019);
-    matte.box(0x25445e, side * 0.618, 2.959, 8.158, 1.125, 0.238, 0.006);
-    matte.box(0xd89032, side * 0.618, 2.773, 8.158, 1.125, 0.052, 0.006);
-    matte.box(0x30363d, side * 0.778, 0.646, 8.044, 0.119, 0.43, 0.098);
-    for (const x of [0.172, 0.998]) {
-      shiny.box(0x848991, side * x, 2.511, 8.176, 0.037, 2.727, 0.038);
-      matte.box(charcoal, side * (x - 0.052), 1.347, 8.186, 0.163, 0.063, 0.037);
-    }
-    for (const y of [1.435, 2.103, 2.917, 3.618]) {
-      matte.box(0x828992, side * 1.169, y, 8.171, 0.177, 0.084, 0.042);
-    }
-    matte.box(0xd32123, side * 0.632, 1.671, 8.16, 0.473, 0.154, 0.01);
-    matte.box(0xffb628, side * 0.632, 1.671, 8.17, 0.384, 0.091, 0.01);
-    lights.box(red, side * 1.162, 3.943, 8.164, 0.106, 0.049, 0.023);
-    matte.box(black, side * 0.958, 0.809, 8.123, 0.565, 0.243, 0.128);
-    for (let i = 0; i < 5; i++) {
-      const x = side * (0.765 + 0.085 * i);
-      lights.quad(red, [x, 0.763, 8.198], [x + side * 0.069, 0.763, 8.198],
-        [x + side * 0.069, 0.864, 8.198], [x, 0.864, 8.198], side < 0);
-    }
-    for (const h of [1.907, 3.381]) {
-      matte.box(0xb9c2ca, side * 0.618, h, 8.158, 1.141, 0.014, 0.008);
-    }
-    lights.box(0xffc898, side * 0.805, 0.816, 8.2, 0.051, 0.092, 0.018);
-  }
-  for (const z of [-6.963, -3.584, 4.197, 5.406, 6.615]) wheelPair(parts, z, 1.234, 0.498, 0.403);
-  plate(parts, 0.81, 8.143);
-  rearSignal(parts, 1.021, 0.817, 8.229);
 }
 
 function formula(parts) {
-  const { paint, matte, shiny, lights } = parts;
+  const { paint, matte, shiny, lights, compact } = parts;
+  const gold = 0xffca21, carbon = 0x11151c
+  const n = compact ? 8 : 16
   matte.hull(0x141820, [[-1.196, 0.665, 0.069, 0.141], [-0.782, 0.841, 0.056, 0.166],
     [0.735, 0.825, 0.056, 0.146], [1.731, 0.49, 0.061, 0.209]], true);
   paint.hull(white, [
-    [-2.64, 0.103, 0.132, 0.263], [-1.77, 0.167, 0.192, 0.396],
+    [-2.641,.054,.163,.224],[-2.583,.103,.139,.264], [-1.77, 0.167, 0.192, 0.396],
     [-0.762, 0.342, 0.106, 0.587], [0.615, 0.371, 0.103, 0.586],
     [1.258, 0.319, 0.128, 0.52], [2.236, 0.151, 0.166, 0.42],
   ]);
@@ -903,45 +616,98 @@ function formula(parts) {
   shiny.rod(0x25282c, [0, 0.966, 0.724], [0, 0.556, 1.846], 0.043);
   shiny.rod(0x272b31, [0, 0.515, 1.839], [0, 0.515, 2.143], 0.092, 10);
   matte.rod(black, [0, 0.515, 2.137], [0, 0.515, 2.149], 0.071, 10);
-  shiny.oval(black, 0, 0.848, 0.408, 0.139, 0.106, 0.077);
+  // Radiused airbox mouth, carbon rim and a thin yellow highlight.
+  const mouth = (u, r, z) => [.146*r*Math.cos(u*2*Math.PI), .846+.109*r*Math.sin(u*2*Math.PI), z]
+  matte.grid(black, n, 2, (u,v)=>mouth(u,v,.368-.028*v))
+  shiny.grid(gold, n, 1, (u,v)=>mouth(u,1+.085*v,.34+.001*v))
+  paint.grid(white,n,2,(u,v)=>mouth(u,1.085+.071*v,.341+.063*v*v))
+  for(const s of sides){
+    // Engine cover flash and sculpted cooling vents
+    const spine=(v,w)=>[s*(.229-.078*v+.007*w),.907-v*.408-.058*w,.684+1.071*v]
+    matte.grid(carbon, 6, 1, spine)
+    shiny.grid(gold, 6, 1, (u,v)=>spine(u,1+.28*v))
+    if(!compact)for(let i=0;i<5;i++){
+      matte.rod(black, [s*(.237-i*.003),.703-i*.016,.660+i*.051],
+        [s*(.235-i*.003),.622-i*.014,.603+i*.051],.011)
+    }
+  }
   matte.oval(black, 0, 0.588, 0.018, 0.272, 0.051, 0.485);
-  shiny.oval(0xf1bd21, 0, 0.688, 0.147, 0.146, 0.164, 0.175);
-  shiny.oval(black, 0, 0.711, 0.076, 0.154, 0.066, 0.122);
+  const helmet = (a,b,r=1)=>[.153*r*Math.sin(a)*Math.cos(b), .696+.168*r*Math.sin(b),.134-.17*r*Math.cos(a)*Math.cos(b)]
+  shiny.grid(gold, n, 8, (u,v)=>helmet(u*2*Math.PI,(v-.5)*Math.PI))
+  shiny.grid(0x182338, n, 3, (u,v)=>helmet((u-.5)*3.65, v*.56-.145,1.024))
+  matte.grid(white,n,1,(u,v)=>helmet(u*2*Math.PI,.425+.12*v,1.02))
+  matte.grid(0xc42824,n,1,(u,v)=>helmet(u*2*Math.PI,-.25-.15*v,1.02))
+  // Continuous stripe wrapping up the top of the nose.
+  const hood = [[-2.641,.226],[-2.583,.266],[-1.77,.398],[-.762,.589],[-.435,.588]]
+  for (const [w,c,d] of [[.055,carbon,0],[.016,gold,.002]]) {
+    matte.grid(c,1,4,(u,v,i,j)=>[(u*2-1)*w,hood[j][1]+d,hood[j][0]])
+  }
   matte.rod(black, [0, 0.56, -0.417], [0, 0.785, -0.313], 0.026);
-  // Two rear wing planes and exposed diffuser strakes.
-  matte.box(black, 0, 0.812, 2.436, 1.194, 0.058, 0.377, -0.23);
-  paint.box(white, 0, 0.926, 2.589, 1.2, 0.075, 0.187, -0.471);
-  shiny.box(0xf7f7f5, 0, 0.992, 2.665, 1.12, 0.016, 0.031, -0.471);
+  // Multi-element swept wings. The lower surface folds back onto the
+  // leading edge, keeping the aerofoils solid when seen from below.
+  function wing(batch, c, width, y, z, chord, rise, bow, sweep) {
+    const foil=(u,v)=>{
+      const x=u*2-1, a=1-Math.abs(2*v-1)
+      const curve=Math.sin(a*Math.PI)
+      return [width*x,y+bow*x*x+rise*a*a-.019*curve+(v>.5?-.019:.013)*curve,z+chord*a+sweep*x*x]
+    }
+    batch.grid(c,n,compact?4:8,foil)
+    shiny.grid(gold,n,1,(u,v)=>foil(u,.447+.053*v))
+  }
+  wing(matte,carbon,.591,.713,2.214,.358,.104,.085,.043)
+  wing(paint,white,.592,.843,2.47,.182,.129,.027,.02)
+  wing(matte,black,.567,.312,2.135,.291,.083,.05,.034)
+  for(let i=0;i<3;i++)wing(i===2?paint:matte,i===2?white:carbon,.953,
+    .08+.047*i,-2.698+.13*i,.181-.018*i,.048+.02*i,.026,.067)
+  matte.rod(charcoal,[0,.751,2.316],[0,.959,2.595],.026)
+  shiny.rod(silver,[0,.795,2.354],[0,.977,2.616],.009)
   matte.box(black, 0, 0.217, 2.164, 1.089, 0.092, 0.605, -0.293);
   matte.box(0x1d2125, 0, 0.125, 2.168, 1.051, 0.058, 0.526, -0.103);
   for (let j = -2; j <= 2; j++) matte.box(black, j * 0.196, 0.193, 2.249, 0.029, 0.163, 0.474);
   matte.box(charcoal, 0, 0.393, 2.399, 0.183, 0.204, 0.18);
   for (let i = 0; i < 4; i++) lights.box(red, 0, 0.342 + i * 0.031, 2.497, 0.128, 0.023, 0.021);
-  for (let j = 0; j < 3; j++) {
-    matte.box(black, 0, 0.112 + j * 0.073, -2.585 + j * 0.121, 1.898, 0.032, 0.222, -0.214);
-    paint.box(white, 0, 0.145 + j * 0.073, -2.501 + j * 0.121, 1.894, 0.017, 0.067, -0.214);
-  }
-  for (const side of sides) {
-    const pod = new Batch();
-    pod.hull(white, [
-      [-0.662, 0.203, 0.266, 0.552], [-0.493, 0.291, 0.21, 0.601],
-      [-0.176, 0.292, 0.172, 0.587], [0.32, 0.231, 0.142, 0.449],
-      [0.92, 0.107, 0.14, 0.27], [1.156, 0.044, 0.133, 0.174],
-    ]);
-    paint.add(pod.finish().translate(side * 0.533, 0, 0), white);
-    shiny.rod(0xf6f1e7, [side * 0.809, 0.481, -0.494], [side * 0.766, 0.379, 0.322], 0.022);
-    shiny.rod(0xf6f1e7, [side * 0.766, 0.379, 0.322], [side * 0.622, 0.223, 0.977], 0.022);
-    matte.rod(black, [side * 0.821, 0.141, -0.785], [side * 0.822, 0.146, 0.801], 0.037);
-    for (let i = 0; i < 5; i++) {
-      matte.box(charcoal, side * 0.54, 0.588 - i * 0.018, -0.156 + i * 0.081, 0.243, 0.012, 0.036, 0.194);
+  // Waterfall sidepods narrow to a waist around the gearbox. Livery
+  // follows the actual cross-sections, including the flared front lip.
+  for(const side of sides){
+    const sections=[[-.69,.526,.185,.411,.115],[-.645,.53,.253,.414,.161],
+      [-.44,.535,.29,.409,.198],[-.126,.529,.29,.38,.208],
+      [.31,.487,.265,.321,.171],[.78,.42,.229,.253,.12],[1.253,.36,.19,.207,.076]]
+    const pod=(a,j,r=1)=>{
+      const [z,x,w,y,h]=sections[j]
+      const b=t=>Math.sign(t)*Math.pow(Math.abs(t),.668)
+      return [side*(x+w*b(Math.cos(a))*r),y+h*b(Math.sin(a))*r,z]
     }
-    matte.oval(black, side * 0.533, 0.431, -0.651, 0.168, 0.083, 0.021);
-    matte.rod(black, [0, 0.785, -0.313], [side * 0.224, 0.787, -0.154], 0.026);
-    matte.rod(black, [side * 0.224, 0.787, -0.154], [side * 0.266, 0.605, 0.452], 0.027);
+    paint.grid(white,n,6,(u,v,i,j)=>pod(u*2*Math.PI,j))
+    matte.grid(black,n,1,(u,v)=>pod(u*2*Math.PI,0,v))
+    matte.grid(carbon,n,1,(u,v)=>pod(u*2*Math.PI,6,v))
+    shiny.grid(gold,n,1,(u,v)=>pod(u*2*Math.PI,0,.916+.084*v))
+    matte.grid(carbon,4,6,(u,v,i,j)=>pod(.45-.75*v-.09*j,j,1.028))
+    shiny.grid(gold,1,6,(u,v,i,j)=>pod(.56-.098*v-.09*j,j,1.035))
+    matte.path(black,[[.561*side,.128,-1.19],[.822*side,.14,-.783],[.824*side,.142,.713],[.582*side,.162,1.365]],.023)
+    for (let i=0;i<(compact?3:6);i++){
+      matte.box(charcoal,side*.54,.588-i*.014,-.156+i*.072,.203,.012,.032,.194)
+    }
+    matte.path(black,[[0,.785,-.313],[side*.14,.796,-.287],[side*.236,.786,-.152],[side*.267,.693,.247],[side*.264,.603,.457]],.025,compact?5:8)
     matte.rod(black, [side * 0.306, 0.562, -0.382], [side * 0.598, 0.616, -0.421], 0.017);
     shiny.box(charcoal, side * 0.614, 0.638, -0.421, 0.171, 0.083, 0.1);
-    paint.box(white, side * 0.955, 0.227, -2.442, 0.043, 0.258, 0.483);
-    paint.box(white, side * 0.587, 0.784, 2.454, 0.048, 0.441, 0.467);
+    const endPlate=(x,y,z,dy,dz,rake)=>{
+      const point=(u,v,offset=0)=>[side*(x+offset),y+dy*v,z+dz*(side>0?1-u:u)+v*rake]
+      paint.grid(white,1,1,(u,v)=>point(u,v))
+      matte.grid(carbon,1,1,(u,v)=>point(u,v*.25,.002))
+      shiny.grid(gold,1,1,(u,v)=>point(u,.25+.085*v,.002))
+      // Race number 17
+      const mark=(a,b,c,d,slant=0)=>shiny.quad(white,point(a,b,.004),
+        point(a+c,b,.004),point(a+c+slant,b+d,.004),point(a+slant,b+d,.004))
+      mark(.298,.411,.068,.454,.053)
+      mark(.487,.78,.239,.085)
+      mark(.492,.411,.072,.37,.159)
+    }
+    endPlate(.953,.088,-2.642,.259,.46,.075)
+    endPlate(.59,.536,2.205,.466,.481,.006)
+    matte.box(black,side*.584,.769,2.662,.046,.428,.059)
+    if(!compact)for(let j=0;j<3;j++){
+      matte.rod(carbon,[side*(.35+.19*j),.11,-2.54],[side*(.35+.19*j),.282,-2.26],.009)
+    }
     matte.box(black, side * 0.12, 0.612, 2.345, 0.041, 0.491, 0.112);
     lights.box(red, side * 0.586, 0.779, 2.693, 0.036, 0.243, 0.014);
     for (const z of [-1.742, 1.806]) {
@@ -956,15 +722,16 @@ function formula(parts) {
   rearSignal(parts, 0.51, 0.834, 2.716);
 }
 
-function buildModel(style) {
+const tools = {wheelPair, plate, headlightGlow, rearSignal,fenders}
+function buildModel(style, compact) {
   const parts = {
-    style, paint: new Batch(), matte: new Batch(), shiny: new Batch(),
+    style, compact, paint: new Batch(), matte: new Batch(), shiny: new Batch(),
     lights: new Batch(), indicator: new Batch(),
   };
   if (style === 'formula') formula(parts);
-  else if (style === 'truck') semi(parts);
-  else if (style === 'van' || style === 'suv') tallCar(parts, style === 'van');
-  else roadCar(parts, style === 'sport', style === 'wagon');
+  else if (style === 'truck') semi(parts, tools);
+  else if (style === 'van' || style === 'suv') tallCar(parts, style === 'van', tools);
+  else roadCar(parts, style === 'sport', style === 'wagon', tools);
   return {
     paint: parts.paint.finish(), matte: parts.matte.finish(), shiny: parts.shiny.finish(),
     lights: parts.lights.finish(), indicator: parts.indicator.finish(),
@@ -982,14 +749,108 @@ function distantBody(style, color) {
   const sport = style === 'sport';
   const wagon = style === 'wagon';
   if (truck) {
-    body.hull(0xefede9, [[-8.2, 1.14, 0.3, 3.14], [-7, 1.23, 0.3, 3.96], [-5.62, 1.23, 0.3, 3.96]], true);
-    body.box(windowTint, 0, 2.441, -8.193, 2.187, 1.035, 0.287, 0.106);
-    body.box(charcoal, 0, 1.112, -8.235, 1.671, 1.334, 0.047);
-    body.box(0xeceae6, 0, 2.533, 1.36, 2.54, 2.81, 13.55);
-    body.box(0x25445e, 0, 2.736, 1.36, 2.56, 0.316, 13.47);
-    body.box(charcoal, 0, 0.923, 1.36, 2.43, 0.384, 13.54);
-    body.box(silver, 0, 0.43, 8.035, 2.423, 0.162, 0.14);
-    for (const x of [-1, -0.166, 0.166, 1]) body.box(0x696b70, x, 2.5, 8.15, 0.05, 2.73, 0.061);
+    // The full-size lamp batch stays on the vehicle. Keep recesses just
+    // behind those lenses while collapsing the cab to a few swept sections.
+    const steel=0x6a737c, alloy=0xb3bdc6, navy=0x12304a, ice=0x058daa
+    const front=[
+      [.283,1.136,-7.984],[.434,1.219,-8.102],[1.121,1.231,-8.089],
+      [1.961,1.229,-8.074],[2.963,1.197,-7.898],[3.366,1.152,-7.667],
+      [3.71,1.12,-7.293],[3.962,1.024,-6.733],
+    ]
+    const cab=(u,[y,w,z])=>[u*w,y,z+.055*u*u+.239*u**18]
+    body.grid(color,10,front.length-1,(u,v,i,j)=>cab(2*u-1,front[j]),true)
+    body.quad(color,cab(-1,front.at(-1)),cab(1,front.at(-1)),
+      [1.024,3.962,-5.671],[-1.024,3.962,-5.671],true)
+    body.quad(color,[-1.192,.38,-5.671],[1.192,.38,-5.671],
+      [1.024,3.962,-5.671],[-1.024,3.962,-5.671])
+    function fascia(c,y,h,w,W,z,Z=z){
+      body.quad(c,[-w,y,z],[w,y,z],[W,y+h,Z],[-W,y+h,Z],true)
+    }
+    fascia(black,1.935,1.079,1.147,1.108,-8.106,-7.92)
+    fascia(windowTint,1.996,.901,1.087,1.068,-8.112,-7.964)
+    fascia(charcoal,2.886,.145,1.156,1.148,-8.004,-7.967)
+    fascia(silver,1.833,.048,1.067,1.102,-8.132)
+    fascia(black,.396,.529,.647,.813,-8.118)
+    fascia(black,1.014,.762,.834,1.037,-8.119)
+    for(let i=0;i<4;i++){
+      const w=.806+i*.052
+      fascia(steel,.458+i*.128,.036,w*.79,w*.79,-8.143)
+      fascia(alloy,1.083+i*.192,.043,w,w+.014,-8.143)
+    }
+    body.add(new THREE.CircleGeometry(.129,10).rotateY(Math.PI).translate(0,1.542,-8.161),silver)
+    fascia(white,.65,.116,.265,.265,-8.157)
+    body.box(0x394147,0,1.055,1.362,2.531,.191,13.484)
+    body.box(0xe6e8e7,0,2.524,1.348,2.466,2.764,13.514)
+    body.box(alloy,0,3.897,1.339,2.549,.103,13.535)
+    body.box(charcoal,0,.828,7.978,2.456,.312,.202)
+    body.box(alloy,0,.409,8.014,2.423,.159,.138)
+    const rear=(c,x,y,w,h,z=8.12)=>body.quad(c,[x-w/2,y-h/2,z],[x+w/2,y-h/2,z],
+      [x+w/2,y+h/2,z],[x-w/2,y+h/2,z])
+    rear(charcoal,0,2.494,.052,2.737)
+    rear(white,0,.816,.518,.117,8.104)
+    rear(navy,.598,2.16,.393,.197)
+    rear(white,.598,2.16,.327,.134,8.135)
+    for(const x of [-.717,-.462]){
+      body.add(new THREE.CircleGeometry(.107,8).translate(x,2.16,8.132),0xb41720)
+      body.add(new THREE.CircleGeometry(.081,8).translate(x,2.16,8.137),white)
+      rear(charcoal,x,2.16,.088,.071,8.143)
+    }
+    livery(body,(a,b)=>[(a-3.92)*.355+Math.sign(a-3.92)*.143,2.785+b*.355,8.133],true)
+    for(const s of sides){
+      body.grid(color,1,front.length-1,(u,v,i,j)=>{
+        const [y,w]=front[j]
+        return i?[w*s,y,-5.671]:cab(s,front[j])
+      },s>0)
+      function flank(c,z,y,w,h,x=1.244,rake=0){
+        body.quad(c,[s*x,y,z],[s*x,y,z+w],[s*x,y+h,z+w+rake],[s*x,y+h,z+rake],s>0)
+      }
+      flank(windowTint,-7.732,1.952,1.379,1.014,1.236,.142)
+      flank(windowTint,-6.244,2.112,.384,.828,1.236,.142)
+      flank(black,-6.834,1.955,.055,1.011,1.244,.142)
+      flank(black,-6.613,1.772,.233,.072)
+      flank(steel,-6.372,.438,.552,.606)
+      for(const y of [.44,.651,.867])flank(charcoal,-6.355,y,.496,.11,1.252)
+      body.add(new THREE.RingGeometry(.505,.582,8,1,0,Math.PI)
+        .rotateY(s*Math.PI/2).translate(s*1.253,.498,-6.963),charcoal)
+      body.box(charcoal,s*1.418,2.405,-7.821,.198,.737,.157)
+      body.box(black,s*1.281,2.68,-7.736,.285,.062,.105)
+      body.quad(black,[s*.115,1.984,-8.13],[s*.981,2.033,-8.13],
+        [s*.981,2.065,-8.13],[s*.115,2.016,-8.13],s>0)
+      body.quad(black,[s*.737,.456,-8.129],[s*1.168,.456,-7.963],
+        [s*1.188,.901,-7.949],[s*.856,.901,-8.133],s>0)
+      body.box(steel,s*1.031,.662,-5.153,.402,.607,1.828)
+      for(const z of [-5.735,-4.573])flank(charcoal,z,.368,.086,.588)
+      for(const y of [.51,.776])body.box(alloy,s*1.163,y,.661,.073,.116,5.571)
+      for(const z of [-1.905,.379,3.126])flank(charcoal,z,.464,.084,.543,1.108)
+      body.box(charcoal,s*1.019,.471,7.217,.46,.66,.077)
+      // Same door artwork, extrusion positions and swept colour bands as
+      // the close mesh, with the channels and hinges represented by quads.
+      flank(alloy,-5.391,3.794,13.47,.062)
+      flank(0xffc040,-5.321,1.221,13.282,.038)
+      for(const z of [-5.391,8.035])flank(alloy,z,1.159,.088,2.712)
+      body.quad(navy,[s*1.247,1.319,-5.329],[s*1.247,1.319,7.964],
+        [s*1.247,1.512,7.964],[s*1.247,1.784,-5.329],s>0)
+      flank(ice,-5.329,1.816,13.293,.062)
+      livery(body,(a,b)=>[s*1.251,2.472+b*.916,1.329-s*(a-3.065)*.916])
+      rear(navy,s*.614,2.386,1.075,.118)
+      rear(ice,s*.614,2.469,1.075,.032)
+      rear(0xc71d25,s*1.163,2.497,.043,2.58)
+      for(const y of [1.212,3.771])rear(0xc71d25,s*.614,y,1.121,.044)
+      rear(0xcd1220,s*.614,1.782,.584,.193)
+      rear(0xffb521,s*.614,1.782,.494,.108,8.136)
+      for(const x of [.139,.987]){
+        rear(steel,s*x,2.509,.05,2.726,8.162)
+        rear(alloy,s*(x+.009),2.509,.017,2.726,8.177)
+        rear(charcoal,s*(x>.5?x-.09:x+.09),1.425,.226,.083,8.181)
+      }
+      for(const y of [1.442,2.102,2.903,3.609])rear(steel,s*1.161,y,.181,.076,8.155)
+      rear(black,s*.928,.825,.611,.241)
+      rear(0x700815,s*.928,.829,.563,.176,8.136)
+      rear(0xd91b24,s*.789,.411,.45,.041,8.094)
+      body.box(charcoal,s*.797,.599,8.007,.122,.457,.142)
+      body.quad(0xd71123,[s*.47-.11,.905,8.107],[s*.47,.731,8.107],
+        [s*.47+.11,.905,8.107],[s*.47,.916,8.107])
+    }
   } else if (race) {
     body.hull(color, [[-2.6, 0.1, 0.13, 0.247], [-0.642, 0.36, 0.102, 0.561],
       [0.65, 0.361, 0.1, 0.957], [2.216, 0.174, 0.164, 0.42]], true);
@@ -997,37 +858,178 @@ function distantBody(style, color) {
     body.box(black, 0, 0.768, 2.436, 1.198, 0.124, 0.39);
     body.box(color, 0, 0.911, 2.585, 1.182, 0.096, 0.18);
     body.box(charcoal, 0, 0.32, 2.151, 0.787, 0.304, 0.578);
+    body.oval(0xffbf22,0,.7,.134,.153,.168,.17)
+    body.box(0x171b22,0,.324,2.214,.986,.191,.431)
+    for (const s of sides) {
+      body.box(color,s*.947,.216,-2.39,.039,.249,.42)
+      body.box(black,s*.127,.614,2.345,.052,.494,.115)
+      body.rod(black, [0,.785,-.313],[s*.243,.69,.195],.026)
+      for (const z of [-1.742,1.806])for(const offset of sides)
+        body.rod(black,[s*.164,.353,z+offset*.397],[s*.72,.271,z],.04,4)
+    }
     for (const side of sides) {
       body.box(color, side * 0.587, 0.784, 2.454, 0.048, 0.441, 0.467);
       body.box(color, side * 0.542, 0.33, 0.182, 0.48, 0.442, 1.674);
     }
   } else if (style === 'van' || style === 'suv') {
-    tallBody({ paint: body, matte: body, shiny: body }, style === 'van', color, true);
-    body.box(0xdddddd, 0, style === 'van' ? 0.736 : 0.771, 2.306, 0.51, 0.106, 0.023);
+    tallBody({ paint: body, matte: body, shiny: body }, style === 'van', color);
   } else {
-    const belt = sport ? 0.795 : 0.977;
-    const roof = sport ? 1.206 : wagon ? 1.513 : 1.435;
-    const w = sport ? 1 : 0.93;
-    const l = sport ? 2.35 : 2.3;
-    body.hull(color, [[-l, w * 0.81, 0.236, belt - 0.236], [-1.4, w, 0.162, belt],
-      [1.65, w, 0.156, belt + 0.049], [l, w * 0.86, 0.25, belt - 0.041]], true);
-    body.hull(windowTint, [[-1.157, 0.813, belt - 0.058, belt],
-      [-0.274, 0.745, belt - 0.056, roof], [wagon ? 1.55 : sport ? 0.461 : 0.8, 0.752, belt, roof],
-      [wagon ? 2.09 : 1.738, 0.78, belt, belt + 0.083]], true);
-    body.box(black, 0, belt - 0.155, l, 1.633, 0.106, 0.02);
-    body.box(black, 0, 0.301, l, 1.593, 0.141, 0.028);
-    body.box(0xdddddd, 0, belt - 0.38, l + 0.022, 0.51, 0.106, 0.023);
-    body.box(charcoal, 0, belt - 0.481, -l, 0.887, 0.367, 0.047);
-    if (sport) body.box(black, 0, 0.964, 2.18, 1.82, 0.057, 0.223);
+    // The full-resolution emitters stay on the car when this level cuts
+    // in. Match their lamp heights, wrap, window rake and bumper positions.
+    const belt = sport ? .822 : wagon ? .992 : .972;
+    const roof = sport ? 1.218 : wagon ? 1.487 : 1.404;
+    const w = sport ? 1 : wagon ? .928 : .944;
+    const l = sport ? 2.34 : wagon ? 2.402 : 2.373;
+    const sill = sport ? .138 : .174;
+    const nose = sport ? .587 : wagon ? .782 : .739;
+    const deck = sport ? .867 : wagon ? .998 : 1.009;
+    const tail = sport ? .707 : wagon ? .845 : .833;
+    const upperZ = sport ? -.403 : wagon ? -.437 : -.294;
+    const aftZ = sport ? .492 : wagon ? 1.639 : .799;
+    const roofW = sport ? .547 : .64;
+    const frontZ = sport ? -1.372 : wagon ? -1.199 : -1.142;
+    const backZ = sport ? 1.529 : wagon ? 2.143 : 1.794;
+    const { lerp } = THREE.MathUtils;
+
+    // Five arch samples keep the sidewalls visible without the close-up
+    // wheel-well liners. Pull the corners behind the curved lamp panels.
+    function arch(z, radius, high, slope) {
+      return [-.412,-.371,-.248,0,.248,.371,.412].map(d => [
+        z+d, w*(1-.016*Math.abs(d)/.412), sill, high+slope*d, w*.857,
+        Math.abs(d)>.4 ? 0 : radius+Math.sqrt(.139-d*d),
+      ]);
+    }
+    body.hull(color, [
+      [.015-l,.684*w,sill+.025,nose,.681*w],
+      [.119-l,.875*w,sill+.021,nose+.063,.758*w],
+      [.298-l,.973*w,sill+.012,nose+.125,.821*w],
+      ...arch(-1.406,.336,belt-.026,.122),
+      [0,w*(sport ? .918 : .978),sill,belt+.022,.868*w],
+      ...arch(1.408,.345,belt+(sport ? .112 : .055),.016),
+      [l-.31,.976*w,sill+.016,deck+.047,.856*w],
+      [l-.121,.882*w,sill+.018,deck+.023,.819*w],
+      [l-.017,.672*w,sill+.036,deck,.701*w],
+    ], true);
+
+    // From belt to roof and back, share sample points across all panes.
+    const cab = [
+      [frontZ,.819,belt-.064,.748,belt-.027],
+      [upperZ,.843,belt-.011,roofW,roof-.082],
+      [upperZ+.17,.84,belt-.004,roofW-.01,roof-.043],
+      [aftZ-.155,.837,belt+.022,roofW-.01,roof-.04],
+      [aftZ,.827,belt+.035,roofW,roof-.078],
+      [backZ,.793,deck-.036,sport ? .626 : .716,deck+.024],
+    ];
+    const top = (i,x) => {
+      const [z,,,width,y]=cab[i];
+      return [x*width,y+.035*(1-x*x),z];
+    };
+    const base = (i,s) => [s*cab[i][1],cab[i][2],cab[i][0]];
+    body.grid(color,4,3,(u,v,i,j)=>top(j+1,2*u-1),true);
+    for(const i of [0,4])body.grid(windowTint,4,1,(u,v,k,j)=>top(i+j,2*u-1),true);
+
+    const fascia = (tint,sign,x0,x1,y,h,depth) => {
+      const point=(x,dy)=>[x,y+dy,sign*(l+depth)];
+      body.quad(tint,point(x0,0),point(x1,0),point(x1,h),point(x0,h),sign*(x1-x0)<0);
+    };
+    const py=sport ? .479 : wagon ? .603 : .609;
+    const fy=sport ? .334 : .424;
+    fascia(black,-1,-.446,.446,sill+.048,nose-sill-.235,.014);
+    if(!sport)fascia(charcoal,-1,-.365,.365,nose-.245,.183,.017);
+    fascia(silver,-1,-.351,.351,nose-.082,.019,.02);
+    fascia(black,1,-.711,.711,sill+.029,.18,.018);
+    if(sport)fascia(black,1,-.706,.706,py-.096,.181,.019);
+    fascia(sport ? charcoal : silver,1,-.704,.704,sill+.209,.016,.02);
+    if(sport){
+      fascia(black,1,-.723,.723,py-.099,.205,.014);
+      body.box(black,0,deck+.167,l-.15,1.854,.041,.199,-.118);
+      body.box(charcoal,0,deck+.101,1.77,1.25,.04,.624,.154);
+    }else if(wagon){
+      body.box(color,0,roof-.051,aftZ+.085,1.354,.064,.186);
+    }
+    for(const s of sides){
+      const y=s===1 ? py : fy;
+      fascia(black,s,-.292,.292,y-.074,.148,.023);
+      fascia(0xe4e6e2,s,-.263,.263,y-.058,.116,.031);
+      fascia(0x244882,s,-.262*s,-.22*s,y-.058,.116,.033);
+      fascia(0x44484f,s,-.17,.218,y-.019,.038,.033);
+      fascia(silver,s,-.043,.043,(s===1 ? tail : nose-.13)-.035,.069,.024);
+
+      for(let i=0;i<4;i++){
+        body.quad(windowTint,base(i,s),base(i+1,s),top(i+1,s),top(i,s),s>0);
+      }
+      body.rod(color,base(0,s),top(1,s),.033,4);
+      if(!sport)body.rod(black,[s*.845,belt,.153],[s*roofW,roof-.054,.078],.037,4);
+      const C=top(4,s),D=base(5,s),B=base(4,s);
+      const post= B.map((p,i)=>lerp(p,D[i],wagon ? .59 : .32));
+      body.quad(windowTint,B,post,C,B.map((p,i)=>lerp(p,C[i],.5)),s>0);
+      body.quad(color,C,post,D,top(5,s),s<0);
+      if(wagon){
+        body.rod(silver,[s*.581,roof-.008,-.238],[s*.575,roof-.008,aftZ-.136],.022,3);
+        for(const z of [-.238,aftZ-.136])body.box(charcoal,s*.576,roof-.039,z,.039,.079,.094);
+        body.rod(black,[s*.848,belt+.02,1.217],[s*.64,roof-.054,1.105],.027,3);
+      }
+      body.box(color,s*.987,belt+.084,sport ? -.884 : -.801,.253,.107,.166);
+      body.box(0x46525d,s*.987,belt+.076,sport ? -.807 : -.723,.201,.079,.022);
+      for(const z of [-1.406,1.408]){
+        body.grid(charcoal,6,1,(u,v)=>{
+          const a=Math.PI*u;
+          return [s*(w-.008),lerp(sill,.346+.364*Math.sin(a),v),z-.374*Math.cos(a)];
+        },s>0);
+      }
+      body.box(charcoal,s*w*.949,sill+.025,0,.07,.092,2.035);
+      if(sport){
+        body.box(black,s*.482,deck+.073,l-.162,.06,.22,.11,-.26);
+        body.quad(black,[s*.945,.317,.375],[s*.991,.718,.94],[s*1.001,.322,.96],[s*.968,.317,.69],s<0);
+      }
+
+      // Recesses under the common LED strips. The last two facets wrap
+      // the cheek in depth so glowing guides don't appear detached.
+      for(const sign of sides){
+        const rear=sign>0;
+        const start=rear ? (sport ? .075 : wagon ? .236 : .284) : (sport ? .453 : .381);
+        const y=rear ? tail-.075 : nose-(sport ? .173 : .19);
+        const corner=[[start,.004],[.676,-.006],[.843,-.047],[.944,-.166]];
+        body.grid(rear ? 0x460818 : 0x263344,3,1,(u,v,i)=>{
+          const [k,z]=corner[i];
+          return [s*w*k,y+(rear ? .059 : .064)*u*u+(rear ? .146 : .119)*v,sign*(l+z)];
+        },s*sign<0);
+      }
+      fascia(black,-1,s*.511,s*.7,sill+.052,nose-sill-.297,.009);
+      body.quad(black,[s*.7,sill+.052,-l-.009],[s*w*.86,sill+.092,.081-l],
+        [s*w*.86,nose-.209,.081-l],[s*.7,nose-.245,-l-.009],s>0);
+      body.quad(black,[s*.711,sill+.029,l+.018],[s*w*.86,sill+.084,l-.133],
+        [s*w*.86,sill+.219,l-.133],[s*.711,sill+.209,l+.018],s<0);
+      body.quad(black,[s*.511,sill+.052,-l-.009],[s*.511,sill+.056,-l+.036],
+        [s*.511,nose-.245,-l+.036],[s*.511,nose-.245,-l-.009],s<0);
+      fascia(0x858994,1,s*.516,s*.701,sill+.071,.082,.026);
+      fascia(black,1,s*.532,s*.688,sill+.084,.055,.03);
+      if(!sport){
+        for(const z of [.026,.793])body.box(0x89969f,s*w*.986,belt-.106,z,.016,.026,.173);
+      }
+    }
   }
   const axles = truck ? [-6.963, -3.584, 4.197, 5.406, 6.615] : race ? [-1.742, 1.806] : [-1.406, 1.408];
-  const r = truck ? 0.498 : race ? 0.36 : style === 'suv' ? 0.394 : 0.341;
-  const width = truck ? 0.417 : race ? 0.37 : 0.233;
-  const outer = truck ? 1.236 : sport || race ? 1 : 0.945;
+  const outer = truck ? 1.234 : race ? .984 : sport ? 1.017 : .945;
   for (const z of axles) {
-    for (const side of sides) {
-      body.add(new THREE.CylinderGeometry(r, r, width, 8)
-        .rotateZ(Math.PI / 2).translate(side * (outer - width / 2), r, z), charcoal);
+    const r = truck ? .498 : race ? .36 : style === 'suv' ? .39 : .341;
+    const width = truck ? .403 : race ? .37 : .233;
+    for (const s of sides) {
+      // A few flat spokes and a dark brake disc keep the wheels legible
+      // between the detailed rims and the tiny batched silhouettes.
+      body.add(new THREE.CylinderGeometry(r,r,width,10)
+        .rotateZ(Math.PI / 2).translate(s*(outer-width/2),r,z),0x11151a);
+      const point=(h,angle,d=.006)=>[s*(outer+d),r+h*r*Math.cos(angle),z+h*r*Math.sin(angle)]
+      const metal = truck || style==='van';
+      const size=metal?.585:sport?.756:.67;
+      body.add(new THREE.CircleGeometry(size*r,10).rotateY(s*Math.PI/2)
+        .translate(s*(outer+.004),r,z),race?0x262b31:metal?0x848b92:0x484c54);
+      for(let j=0;j<5;j++){
+        const a=j*2*Math.PI/5
+        body.quad(race?0xffcc18:metal?0x383d44:0xc2c9cf,
+          point(metal?.29:race?.48:.12,a-.41),point(size,a-.14),
+          point(size,a+.14),point(metal?.29:race?.48:.12,a+.41))
+      }
     }
   }
   const geometry = body.finish();
@@ -1035,34 +1037,182 @@ function distantBody(style, color) {
   return geometry;
 }
 
-export function createTrafficVehicle(kind, colorHexNumber = 0x798795, id) {
-  const oldStyle = colorHexNumber % 3 === 0 ? 'wagon' : 'car';
-  const style = kind === 'car' ? carStyles[id % carStyles.length] ?? oldStyle : kind;
-  if (!shapes.has(style)) shapes.set(style, buildModel(style));
-  if (!paints.has(colorHexNumber)) {
-    paints.set(colorHexNumber, new THREE.MeshStandardMaterial({
-      color: colorHexNumber, vertexColors: true, metalness: 0.36, roughness: 0.196, envMapIntensity: 1.21,
-    }));
+// Tiny silhouettes: one shared geometry and one instanced draw per vehicle
+// family. Only body paint is tinted. Lights keep their colours at dusk.
+function proxyBody(style) {
+  const mesh = new Batch()
+  const paintTag = 0xff00ff
+  const head = 0xfff0ce, tail=0xfb192c
+  const truck=style==='truck', race=style==='formula', van=style==='van'
+  const wagon=style==='wagon', sport=style==='sport', suv=style==='suv'
+  const h=van?1.93:suv?1.685:wagon?1.52:sport?1.2:1.43
+  const y=van?1.02:suv?1.105:sport?.793:.965
+  const l=sport?2.35:2.3
+  const cab=wagon||van||suv
+  const lamp=(front,x,height,z,w,d)=>{
+    const x0=x-w/2,x1=x+w/2
+    mesh.quad(front?head:tail,[x0,height,z],[x1,height,z],[x1,height+d,z],[x0,height+d,z],front)
   }
-  const model = shapes.get(style);
-  const group = new THREE.Group();
-  group.name = style;
-  const blinker = new THREE.Mesh(model.indicator, flash);
-  blinker.name = 'indicator';
-  blinker.visible = false;
-  const detail = new THREE.LOD();
-  const close = new THREE.Group();
+  if(truck){
+    mesh.box(paintTag,0,2.2,-6.91,2.43,3.54,2.58)
+    mesh.box(0x192331,0,2.46,-8.213,2.29,1.08,.04)
+    mesh.box(charcoal,0,1.13,-8.219,1.8,1.25,.04)
+    mesh.box(0xf2eeea,0,2.54,1.35,2.54,2.82,13.55)
+    mesh.box(charcoal,0,.845,1.28,2.42,.61,13.64)
+    mesh.box(0x245076,0,2.2,1.34,2.56,.158,13.54)
+    for(const x of [-.9,.9]){
+      lamp(true,x,.68,-8.26,.46,.214)
+      lamp(false,x,.59,8.19,.47,.23)
+      mesh.box(0x7c838c,x,.5+2,8.14,.074,2.69,.035)
+    }
+  }else if(race){
+    mesh.box(paintTag,0,.32,0,1.32,.42,3.77)
+    mesh.box(charcoal,0,.159,-2.445,1.94,.127,.477)
+    mesh.box(paintTag,0,.28,-2.208,.276,.162,.816)
+    mesh.box(charcoal,0,.86,2.45,1.26,.29,.45)
+    mesh.box(paintTag,0,.742,.72,.44,.49,.5)
+    lamp(false,0,.303,2.53,.204,.188)
+  }else{
+    const w=sport?1:.93
+    mesh.hull(paintTag,[[-l,w*.87,.226,y-.143],[-1.42,w,.16,y],[1.76,w,.165,y+.025],[l,w*.9,.2,y-.027]],true)
+    mesh.hull(windowTint,[[van?-1.495:-1.152,.834,y-.048,y],[-.32,.74,y-.043,h],[cab?1.57:.698,.75,y-.032,h],[cab?2.155:1.77,.816,y-.047,y]],true)
+    mesh.box(paintTag,0,h-.028,cab?.63:.194,1.36,.083,cab?1.917:1.04)
+    if(van){
+      mesh.box(paintTag,0,1.458,1.216,1.78,.896,2.112)
+      mesh.box(windowTint,0,1.5,2.276,1.505,.589,.025)
+    }
+    mesh.box(charcoal,0,y-.429,-l,.97,.366,.066)
+    mesh.box(0xe4e3df,0,y-.366,l,.55,.124,.05)
+    for(const s of sides){
+      lamp(true,.666*s,y-.292,-l-.05,.432,.126)
+      lamp(false,(van?.792:.632)*s,y-.203,l+.035,van?.157:.498,van?.642:.12)
+    }
+  }
+  const wheels=truck?[-6.94,-3.58,4.24,6.6]:race?[-1.74,1.806]:[-1.406,1.408]
+  // Squared-off inner contact patch is hidden behind the sill at this range.
+  for(const z of wheels){
+    const r=truck?.505:suv?.393:.347
+    mesh.box(0x11151c,0,r*.874,z,truck?2.46:race?2:1.873,r*1.748,r*1.735)
+  }
+  const geo=mesh.finish()
+  const colors=geo.attributes.color
+  const treatment=new Float32Array(colors.count)
+  const rgb=new THREE.Color()
+  for(let i=0;i<colors.count;i++){
+    const c=rgb.fromBufferAttribute(colors,i).getHex()
+    if(c===paintTag)treatment[i]=1
+    else if(c===head||c===tail)treatment[i]=2
+  }
+  geo.setAttribute('treatment',new THREE.BufferAttribute(treatment,1))
+  return geo
+}
+
+export function distantTraffic(scene) {
+  const batches=new Map()
+  const material=new THREE.MeshLambertMaterial({vertexColors:true})
+  material.onBeforeCompile=shader=>{
+    shader.vertexShader='attribute float treatment; varying float lit;\n'+shader.vertexShader.replace(
+      '#include <color_vertex>',`
+        #include <color_vertex>
+        vColor.rgb=treatment==1. ? instanceColor : color;
+        lit=step(1.5,treatment);
+      `)
+    shader.fragmentShader='varying float lit;\n'+shader.fragmentShader.replace(
+      '#include <color_fragment>',`
+        #include <color_fragment>
+        totalEmissiveRadiance+=diffuseColor.rgb*lit;
+      `)
+  }
+  function place(group,z,compact){
+    const {detail,lights,tint}=group.userData
+    const limit=(compact?69:108)*(group.name==='truck'?1.32:1)
+    const distant=z>limit
+    detail.visible=lights.visible=!distant
+    if(!distant)return
+    let mesh=batches.get(group.name)
+    if(!mesh){
+      mesh=new THREE.InstancedMesh(proxyBody(group.name),material,96)
+      mesh.name='fleet:'+group.name
+      mesh.frustumCulled=false
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+      mesh.count=0
+      batches.set(group.name,mesh)
+      scene.add(mesh)
+    }
+    if(mesh.count>=mesh.instanceMatrix.count){
+      detail.visible=lights.visible=true
+      return
+    }
+    group.updateMatrix()
+    mesh.setMatrixAt(mesh.count,group.matrix)
+    mesh.setColorAt(mesh.count++,tint)
+  }
+  return {
+    reset(){for(const mesh of batches.values())mesh.count=0},
+    place,
+    flush(){
+      for(const mesh of batches.values()){
+        mesh.visible=mesh.count>0
+        if(!mesh.visible)continue
+        mesh.instanceMatrix.needsUpdate=mesh.instanceColor.needsUpdate=true
+      }
+    },
+  }
+}
+
+function geometryFor(style, compact) {
+  const key=style+(compact?'-compact':'')
+  if(!shapes.has(key))shapes.set(key,buildModel(style,compact))
+  return shapes.get(key)
+}
+
+export function selectTrafficDetail(group,compact){
+  const data=group.userData
+  if(data.compact===compact)return
+  const model=geometryFor(group.name,compact)
+  const {detail,lights,blinker}=data
+  const close=detail.levels[0].object
+  close.children[0].geometry=model.paint
+  close.children[1].geometry=model.matte
+  close.children[2].geometry=model.shiny
+  lights.geometry=model.lights
+  blinker.geometry=model.indicator
+  const truck=group.name==='truck'
+  detail.levels[1].distance=compact?(truck?34:22):(truck?54:39)
+  data.compact=compact
+}
+
+export function createTrafficVehicle(kind, colorHexNumber=0x798795, id, compact=false) {
+  const oldStyle=colorHexNumber%3===0?'wagon':'car'
+  const style=kind==='car'?carStyles[id%carStyles.length]??oldStyle:kind
+  const model=geometryFor(style,compact)
+  if(!paints.has(colorHexNumber)){
+    paints.set(colorHexNumber,new THREE.MeshStandardMaterial({
+      color:colorHexNumber,vertexColors:true,metalness:.396,roughness:.201,
+      envMapIntensity:.91,side:THREE.DoubleSide,
+    }))
+  }
+  const group=new THREE.Group()
+  group.name=style
+  const blinker=new THREE.Mesh(model.indicator,flash)
+  blinker.name='indicator'
+  blinker.visible=false
+  const detail=new THREE.LOD()
+  const close=new THREE.Group()
   close.add(
-    new THREE.Mesh(model.paint, paints.get(colorHexNumber)),
-    new THREE.Mesh(model.matte, trim),
-    new THREE.Mesh(model.shiny, glass),
-  );
-  const distant = new THREE.Mesh(distantBody(style, colorHexNumber), distanceFinish);
-  detail.addLevel(close, 0);
-  detail.addLevel(distant, style === 'truck' ? 85 : 54, 0.11);
-  distant.visible = false;
-  group.add(blinker, new THREE.Mesh(model.lights, lamps), detail);
-  return group;
+    new THREE.Mesh(model.paint,paints.get(colorHexNumber)),
+    new THREE.Mesh(model.matte,trim),
+    new THREE.Mesh(model.shiny,glass),
+  )
+  const distant=new THREE.Mesh(distantBody(style,colorHexNumber),distanceFinish)
+  detail.addLevel(close,0)
+  detail.addLevel(distant,34,.11)
+  distant.visible=false
+  const lights=new THREE.Mesh(model.lights,lamps)
+  group.add(blinker,lights,detail)
+  Object.assign(group.userData,{lights,detail,blinker,tint:new THREE.Color(colorHexNumber)})
+  selectTrafficDetail(group,compact)
+  return group
 }
 
 export function signalVehicle(group, blinkBool, direction = 1) {

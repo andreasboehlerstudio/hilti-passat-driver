@@ -1,10 +1,18 @@
 import * as T from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import { createTrafficVehicle } from './traffic.js'
 import { createPassat } from './passat.js'
 import { fleetLogo } from './fleet-logo.js'
 import { studioLight } from './studio-light.js'
 import { graphicsProfile } from './device.js'
 
+const picker=document.querySelector('select')
+// Style, body colour, orbit centre in metres, wheelbase correction.
+const specs = {
+  passat:[0,0,.71,1], car:[0,0x304f76,.69,.97], wagon:[1,0x899aa6,.706,.97],
+  suv:[2,0x993630,.793,.97], van:[3,0xf2eee7,1.046,.97], sport:[4,0xfda90b,.57,1],
+  formula:[5,0x127b85,.45,1.09], truck:[6,0x245688,1.91,3.36],
+}
 const canvas=document.querySelector('canvas')
 const status=document.querySelector('[role=status]')
 const buttons=[...document.querySelectorAll('button')]
@@ -17,11 +25,12 @@ async function start(){
   const profile=graphicsProfile()
   const response=await fetch('./hilti.svg')
   if(!response.ok)throw Error('Logo unavailable')
-  const car=createPassat(fleetLogo(await response.text()),null,null,profile.compact)
+  const passat=createPassat(fleetLogo(await response.text()),null,null,profile.compact)
   const scene=new T.Scene()
-  scene.add(car)
+  const garage=new Map([['passat',passat]])
+  let car,truck=false,lengthScale=1
   const renderer=new T.WebGLRenderer({canvas,antialias:true})
-  const {shadows}=studioLight(renderer,scene,car)
+  const {shadows,tyreShadows}=studioLight(renderer,scene,passat)
   const camera=new T.PerspectiveCamera(20,1,.1,140)
   const controls=new OrbitControls(camera,canvas)
   controls.enablePan=false
@@ -29,21 +38,28 @@ async function start(){
   controls.minPolarAngle=.04
   controls.maxPolarAngle=Math.PI-.04
   controls.minDistance=3.1
-  const toPolar=view=>new T.Spherical().setFromVector3(new T.Vector3(...angles[view]))
+  function toPolar(view){
+    // On portrait screens let the long trailer recede into the distance.
+    const pose=truck&&camera.aspect<1&&view==='hero'?[3.68,2.24,-8.6]:angles[view]
+    return new T.Spherical().setFromVector3(new T.Vector3(...pose))
+  }
   let active='hero',tween=null
   function radius(view){
     const end=view==='rear'||view==='front'
-    const width=end?3.12:view==='hero'&&camera.aspect<1?5.31:5.76
-    const height=view==='floor'?6.67:innerHeight<480?3.59:3.15
+    const carWidth=view==='hero'&&camera.aspect<1?5.31:5.76
+    const width=truck?(end?6.2:view==='hero'?(camera.aspect<1?10.95:16.94):19.1):end?3.12:carWidth*Math.max(1,lengthScale)
+    const carHeight=innerHeight<480?3.59:3.15
+    const height=truck?(view==='floor'?20:end?9.8:10.1)
+      :view==='floor'?6.67*lengthScale:carHeight*(picker.value==='van'?1.105:1)
     return Math.max(height,width/camera.aspect)*.5/Math.tan(camera.fov*Math.PI/360)
   }
   function draw(){
     // Centre the three-quarter views despite the perspective of the nose.
     // No lateral offset for the front, rear and side presets.
     const d=controls.getDistance()
-    const offset=-Math.sin(2*controls.getAzimuthalAngle())*.235*T.MathUtils.smoothstep(d,4,8)
+    const offset=-Math.sin(2*controls.getAzimuthalAngle())*(truck?Math.min(1.13,32/d):Math.min(.235,2.25/d))*T.MathUtils.smoothstep(d,4,8)
     const px=innerHeight/(2*d*Math.tan(camera.fov*Math.PI/360))
-    camera.setViewOffset(innerWidth,innerHeight,offset*px,.076*px,innerWidth,innerHeight)
+    camera.setViewOffset(innerWidth,innerHeight,offset*px,.076*lengthScale*px,innerWidth,innerHeight)
     shadows.visible=camera.position.y>.03
     renderer.render(scene,camera)
   }
@@ -109,8 +125,39 @@ async function start(){
     if(e.key==='-')p.radius*=1.1
     orient(p)
   })
+  function show(key){
+    const [id,paint,height,scale]=specs[key]
+    picker.value=key
+    if(car)scene.remove(car)
+    if(!garage.has(key)){
+      const model=createTrafficVehicle(id<4?'car':key,paint,id,profile.compact)
+      // Stay at studio detail even when zoomed out on tall phones.
+      model.userData.detail.autoUpdate=false
+      garage.set(key,model)
+    }
+    car=garage.get(key)
+    scene.add(car)
+    truck=key==='truck'
+    lengthScale=scale
+    shadows.scale.set(truck?1.32:1,1,scale)
+    for(const s of tyreShadows)s.visible=!truck
+    controls.target.set(0,height,0)
+    controls.minDistance=truck?9.4:3.1
+    mark(active||'hero')
+    const name=picker.selectedOptions[0].text
+    document.title=name+' · HILTI Passat Driver'
+    canvas.setAttribute('aria-label',name+' in 3D. Ziehen oder Pfeiltasten zum Drehen, Mausrad oder zwei Finger zum Zoomen.')
+    resize()
+  }
+  picker.addEventListener('change',()=>{
+    show(picker.value)
+    const url=new URL(location.href)
+    url.searchParams.set('fahrzeug',picker.value)
+    history.replaceState(null,'',url)
+  })
   window.addEventListener('resize',resize)
-  resize()
+  const key=new URLSearchParams(location.search).get('fahrzeug')
+  show(Object.hasOwn(specs,key)?key:'passat')
   status.hidden=true
 }
 

@@ -96,6 +96,8 @@ kbd{font:inherit;font-size:.92em;border:1px solid #fffd;border-radius:5px;paddin
 @keyframes open{from{opacity:0;transform:translateY(12px)}}
 #dismiss{position:absolute;top:20px;right:21px;border-color:#fff4;width:34px;height:34px}
 h2{font:italic 900 clamp(36px,6.6vh,62px)/1 var(--race);text-transform:uppercase;margin-bottom:24px;letter-spacing:-.018em}
+.fleet-link{display:inline-flex;align-items:center;gap:12px;min-height:44px;font-weight:700;border-bottom:2px solid var(--red)}
+.fleet-link:hover,.fleet-link:focus-visible{color:#ffabb2}
 .panel p{font-size:15px;line-height:1.42;color:#c5c6cb;margin:14px 0}
 .panel b{color:#fff}
 .panel .primary{margin:26px 0 0;font-size:23px}

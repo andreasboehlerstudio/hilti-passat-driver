@@ -7,7 +7,7 @@ import { adaptiveResolution } from './resolution.js'
 import { chaseCamera, steeringAngle } from './chase.js'
 import {makeLens} from './optics.js'
 import { createPassat, updatePassat } from './passat.js'
-import { createTrafficVehicle, signalVehicle, trafficReflections } from './traffic.js'
+import { createTrafficVehicle, signalVehicle, trafficReflections, selectTrafficDetail, distantTraffic } from './traffic.js'
 import { buildRoad, alignment } from './road.js'
 import { landscape } from './landscape.js'
 
@@ -129,21 +129,32 @@ export function shadowMaker(scene){
 const paint = [0x414c5b,0xb7bdc1,0x26334a,0xeee9da,0x252326,0x476474,0x706459,0x852224,0x9799a0]
 const exotic = [0xff990d,0xc41b13,0x227ab4,0xe5d61c]
 
-function vehicles(scene, addShadow) {
+const freight=[0x235783,0x972d2b,0xd4d8da,0x156469,0x343e51,0xd7d8d4,0x3b5064]
+function vehicles(scene, addShadow,profile) {
+  const distant=distantTraffic(scene)
+  // Traffic is repeated many times per frame. In Auto use the light
+  // meshes on phones without reducing the player car or canvas resolution.
+  const lightweight=()=>profile.compact||(profile.handheld&&profile.mode==='auto')
+  function detail(obj,z){
+    const compact=lightweight()
+    selectTrafficDetail(obj,compact)
+    distant.place(obj,z,compact)
+  }
   const available=new Map()
   const visible=new Map()
   const oncoming=[]
   function make(kind,color,width,length,id){
-    const model=createTrafficVehicle(kind,color,id)
+    const model=createTrafficVehicle(kind,color,id,lightweight())
     addShadow(model,width,length)
     scene.add(model)
     return model
   }
   for(let i=0;i<16;i++){
     const truck=i%6===5
-    oncoming.push(make(truck?'truck':'car',paint[i%paint.length],truck?2.55:1.86,truck?16.4:4.6,i))
+    oncoming.push(make(truck?'truck':'car',truck?freight[i%freight.length]:paint[i%paint.length],truck?2.55:1.86,truck?16.4:4.6,i))
   }
   return (frame,run)=>{
+    distant.reset()
     for(const [id,obj] of visible){
       if(run.cars.some(c=>c.id===id && c.z> -13 && c.z<412))continue
       obj.visible=false
@@ -155,7 +166,7 @@ function vehicles(scene, addShadow) {
       let obj=visible.get(car.id)
       if(!obj){
         const palette=['sport','formula'].includes(car.kind)?exotic:paint
-        const color=car.kind==='truck'?0xe9e6d9:palette[(car.id-1)%palette.length]
+        const color=car.kind==='truck'?freight[(car.id-1)%freight.length]:palette[(car.id-1)%palette.length]
         const key=car.kind+color+':'+(car.kind==='car'?car.id%4:0)
         if(!available.has(key))available.set(key,[])
         obj=available.get(key).pop() || make(car.kind,color,car.width,car.length,car.id)
@@ -166,6 +177,7 @@ function vehicles(scene, addShadow) {
       obj.position.set(car.x+frame.x(car.z),frame.y(car.z),-car.z)
       const turning=car.blink ? .095*car.direction*Math.sin(Math.PI*Math.abs(car.x/3.75-car.lane)) : 0
       obj.rotation.y=-frame.yaw(car.z)-turning
+      detail(obj,car.z)
       signalVehicle(obj,car.blink&&car.merge%32<19,car.direction)
     }
     for(const [i,obj] of oncoming.entries()){
@@ -174,7 +186,9 @@ function vehicles(scene, addShadow) {
       obj.position.set(frame.x(z)+x,frame.y(z),-z)
       obj.rotation.y=Math.PI-frame.yaw(z)
       obj.visible=z<330
+      if(obj.visible)detail(obj,z)
     }
+    distant.flush()
   }
 }
 
@@ -219,7 +233,7 @@ export async function createDrive(canvas,mode='auto') {
   const scenery=landscape(scene,valley,trees,grove,profile)
   const props=createRouteProps(scene,profile)
   const reflectTraffic=trafficReflections(trees,valley)
-  const cars=vehicles(scene,addShadow)
+  const cars=vehicles(scene,addShadow,profile)
   let stageStart=0
   let resolution=adaptiveResolution(profile)
   function resize(){

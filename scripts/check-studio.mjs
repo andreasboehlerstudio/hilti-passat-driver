@@ -28,6 +28,21 @@ try{
     await page.mouse.up()
     await page.mouse.wheel(0,-100)
     assert.equal(await page.locator('[aria-pressed=true]').count(),0)
+    const picker=page.getByRole('combobox')
+    const rect=await picker.boundingBox()
+    assert.ok(rect.x>=0&&rect.y>=0&&rect.x+rect.width<=width&&rect.y+rect.height<=height)
+    for(const vehicle of ['car','wagon','suv','van','sport','formula','truck']){
+      await picker.selectOption(vehicle)
+      assert.equal(new URL(page.url()).searchParams.get('fahrzeug'),vehicle)
+      assert.equal(await picker.inputValue(),vehicle)
+    }
+    await page.screenshot({path:'qa/studio-truck-'+name+'.png'})
+    await page.reload()
+    await page.waitForSelector('p[hidden]',{state:'attached',timeout:17000})
+    assert.equal(await picker.inputValue(),'truck')
+    await page.locator('[data-view="rear"]').click()
+    await page.waitForTimeout(620)
+    await page.screenshot({path:'qa/studio-truck-back-'+name+'.png'})
     await page.close()
     console.log(name,'OK')
   }

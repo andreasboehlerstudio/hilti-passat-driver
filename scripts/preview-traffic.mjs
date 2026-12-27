@@ -1,0 +1,74 @@
+// Usage with Vite running: node scripts/preview-traffic.mjs fleet [truck car ...] [--eco]
+import {chromium} from 'playwright'
+import {mkdir,writeFile} from 'node:fs/promises'
+const [name='fleet',...args]=process.argv.slice(2)
+if(!/^[a-zA-Z0-9-]+$/.test(name))throw Error('Invalid capture name')
+const types=['car','wagon','suv','van','sport','formula','truck']
+const match=args.filter(s=>types.includes(s))
+const list=match.length?match:types
+const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--enable-unsafe-swiftshader']})
+try{
+  const page=await browser.newPage()
+  const errors=[]
+  page.on('pageerror',err=>errors.push(err.message))
+  page.on('console',m=>{if(m.type()==='error')errors.push(m.text())})
+  const drive=await (await page.request.get('http://127.0.0.1:5187/src/drive.js')).text()
+  const three=drive.match(/import \* as T from ['"]([^'"]+)['"]/)[1]
+  await page.route('**/@vite/client*',r=>r.fulfill({contentType:'text/javascript',body:''}))
+  await page.route('**/src/main.js*',r=>r.fulfill({contentType:'text/javascript',body:`
+    import * as T from '${three}'
+    import {createTrafficVehicle} from '/src/traffic.js'
+    import {studioLight} from '/src/studio-light.js'
+    const scene=new T.Scene()
+    const renderer=new T.WebGLRenderer({antialias:true,preserveDrawingBuffer:true})
+    renderer.setSize(1280,720)
+    const {shadows}=studioLight(renderer,scene)
+    let car
+    const camera=new T.PerspectiveCamera(20,16/9,.05,110)
+    window.inspectVehicle=({id,style,view,eco})=>{
+      const truck=style==='truck'
+      const colors=[0x304f76,0x899aa6,0x993630,0xf2eee7,0xfda90b,0x127b85,0x245688]
+      if(car)scene.remove(car)
+      car=createTrafficVehicle(id<4?'car':style,colors[id],id,eco)
+      scene.add(car)
+      const h=[.69,.706,.793,1.046,.57,.45,1.91][id]
+      const sign=view==='front'?-1:1
+      const d=truck?3.14:style==='formula'?1.09:1
+      const flank=view==='side'
+      camera.position.set((flank?9.5:truck?5.15:6.25)*d,h+(flank?.42:truck?1.27:1.26)*d,flank?0:sign*(truck?7.46:6.85)*d)
+      camera.lookAt(0,h,sign*(truck?.51:.225))
+      camera.updateMatrixWorld()
+      const lod=car.getObjectByProperty('isLOD',true)
+      lod.autoUpdate=false
+      for(let i=0;i<lod.levels.length;i++)lod.levels[i].object.visible=i===0
+      shadows.scale.set(truck?1.32:1,1,truck?3.36:1)
+      renderer.render(scene,camera)
+      return [renderer.domElement.toDataURL(),renderer.info.render.triangles-2*shadows.children.length,renderer.info.render.calls-shadows.children.length]
+    }
+  `}))
+  await page.goto('http://127.0.0.1:5187/')
+  await page.waitForFunction(()=>window.inspectVehicle!==undefined,null,{timeout:12000}).catch(err=>{throw Error(errors.join('\n')||err.message)})
+  await mkdir('qa',{recursive:true})
+  const frames=[]
+  for(const style of list)for(const view of ['front','rear','side']){
+    const [image,tri,calls]=await page.evaluate(opts=>window.inspectVehicle(opts),{style,id:types.indexOf(style),view,eco:args.includes('--eco')})
+    if(errors.length)throw Error(errors.join('\n').slice(-1550))
+    if(view==='front')console.log(style,tri,calls)
+    await writeFile('qa/'+name+'-'+style+'-'+view+'.png',Buffer.from(image.split(',')[1],'base64'))
+    frames.push(image)
+  }
+  const sheet=await page.evaluate(async images=>{
+    const canvas=document.createElement('canvas')
+    canvas.width=1440;canvas.height=270*images.length/3
+    const ctx=canvas.getContext('2d')
+    ctx.imageSmoothingQuality='high'
+    for(const [i,url] of images.entries()){
+      const img=new Image()
+      img.src=url
+      await img.decode()
+      ctx.drawImage(img,480*(i%3),270*Math.floor(i/3),480,270)
+    }
+    return canvas.toDataURL()
+  },frames)
+  await writeFile('qa/'+name+'-sheet.png',Buffer.from(sheet.split(',')[1],'base64'))
+}finally{await browser.close()}
