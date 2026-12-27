@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createRun, step, GAS, BRAKE, FLASH } from '../src/sim.js'
-import { getBoard, submitScore, buildReplay, subscribe } from '../src/leaderboard.js'
+import { getBoard, submitScore, buildReplay, pendingRun, subscribe } from '../src/leaderboard.js'
 
 function run(seed, activeTicks, frequentChanges=false) {
   const state=createRun(seed)
@@ -58,6 +58,36 @@ test('anonymous submission follows repeated server cursors, invalidates the boar
   assert.deepEqual(await getBoard(),board)
   await getBoard({force:true})
   assert.equal(reads,3)
+})
+
+test('only a bounded replay, never a shared card or score, can be offered for later submission',()=>{
+  const replay=run(123,0)
+  assert.deepEqual(pendingRun(replay),{replay,score:3962n})
+  for(const candidate of [null,'','300','HPD4.42.0.234.','HPD4.1.12.2./',replay+'x'.repeat(65536),
+    {score:'3962',tick:300}, JSON.stringify({score:'3962'})]){
+    assert.equal(pendingRun(candidate),null)
+  }
+  assert.equal(pendingRun('HPD4.123.300.90071992547409931234.').score,90071992547409931234n)
+})
+
+test('an older board request cannot overwrite the freshly published score',async t=>{
+  let release,reads=0
+  const outdated=new Promise(resolve=>{release=resolve})
+  const current=[{name:'Timo 77',score:'3962',ticks:300}]
+  t.mock.method(globalThis,'fetch',async(url,settings)=>{
+    if(settings.method==='POST')return Response.json({rank:1,improved:true})
+    if(++reads===1){await outdated;return Response.json([])}
+    return Response.json(current)
+  })
+  const before=getBoard({force:true})
+  await submitScore('Timo 77',run(123,0))
+  const after=getBoard({force:true})
+  assert.equal(reads,2)
+  assert.deepEqual(await after,current)
+  release()
+  assert.deepEqual(await before,[])
+  assert.deepEqual(await getBoard(),current)
+  assert.equal(reads,2)
 })
 
 test('server refusal is never presented as a successful entry',async t=>{

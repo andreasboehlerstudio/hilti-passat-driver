@@ -160,6 +160,7 @@
         </fieldset>
       </div>
       <div id="board" hidden>
+        <div id="boardEntry"></div>
         <div class="board-top">
           <span>Online · Top 30</span>
           <button id="reload"><svg aria-hidden="true"><use href="#refresh"/></svg>Aktualisieren</button>
@@ -173,7 +174,7 @@
           <div id="emptyBoard">
             <div class="invite">
               <svg aria-hidden="true"><use href="#cup"/></svg>
-              <div><strong>Hol dir Platz 1!</strong>Die Rangliste ist noch leer. Trag dich nach der Fahrt ein.</div>
+              <div><strong>Hol dir Platz 1!</strong>Die Top 30 sind noch frei. Nur abgeschlossene Fahrten zählen.</div>
             </div>
             <div class="guide-head"><span>HILTI-Dienstgrade</span><span>Ab Fahrzeit</span></div>
           </div>
@@ -236,11 +237,11 @@
           <button type="button" id="hearAgain" title="Spruch nochmal hören" aria-label="Spruch nochmal hören"><svg><use href="#volume"/></svg></button>
         </div>
         <div id="entry">
-        <form id="scoreForm">
-          <label for="nickname">Spitzname für Rangliste &amp; Teilen</label>
+        <form id="scoreForm" novalidate>
+          <div class="driver-label"><label for="nickname">Dein Name für die Rangliste</label><strong id="entryScore" hidden></strong></div>
           <div class="action-row">
-            <input id="nickname" minlength="2" maxlength="18" placeholder="Dein Spitzname" autocomplete="nickname" spellcheck="false" required>
-            <button type="submit" id="send"><svg><use href="#cup"/></svg>Eintragen</button>
+            <input id="nickname" minlength="2" maxlength="18" placeholder="Dein Spitzname" autocomplete="nickname" enterkeyhint="go" autocorrect="off" spellcheck="false" aria-describedby="sendHint" required>
+            <button type="submit" id="send"><svg aria-hidden="true"><use href="#cup"/></svg><span>Eintragen</span></button>
           </div>
           <p id="sendHint" role="status"></p>
         </form>

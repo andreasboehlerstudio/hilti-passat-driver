@@ -4,7 +4,7 @@ import { shareCard, scoreCard, savedCard, challengeTarget, readChallenge, nickna
 import { DriverVoice } from './voice.js'
 import comments from '../scripts/lines.json'
 import { DriveAudio } from './audio.js'
-import { getBoard, buildReplay, submitScore, subscribe } from './leaderboard.js'
+import { getBoard, buildReplay, pendingRun, submitScore, subscribe } from './leaderboard.js'
 import { attachTouch } from './device.js'
 import { routeAt, stagesForMenu } from './route.js'
 import { region } from './regions.js'
@@ -65,6 +65,7 @@ function show(name){
   stopShowcase()
   screen=name
   document.body.dataset.screen=name
+  el('overlay').classList.remove('entering-name')
   if(name==='menu'){
     showInvitation()
     el('menuRoad').textContent=stage.road
@@ -100,6 +101,7 @@ function show(name){
   el('confirm').querySelector('span').textContent=({end:'Nochmal fahren',paused:'Weiterfahren',error:'Neu laden'})[name]||'Zurück'
   el('home').hidden=!['end','paused','error'].includes(name)
   el('dismiss').hidden=name==='end'||name==='error'
+  if(name==='board'||name==='end')showScoreForm()
   document.querySelector('.panel').scrollTop=0
 }
 
@@ -353,6 +355,7 @@ function scoreEntry(row,index){
   place.textContent=String(index+1).padStart(2,'0')
   place.after(badgeFor(result?.rank.level??'unknown'))
   item.querySelector('.driver').textContent=name
+  if(publishedName&&name.toLowerCase()===publishedName.toLowerCase())item.classList.add('own-score')
   item.querySelector('.grade').textContent=result?.rank.title??'Frühere Fahrt'
   item.querySelector('.driving-time').textContent=result?.time??'–'
   const value=points.format(BigInt(score))
@@ -370,7 +373,9 @@ function emptyBoard(){
   return empty
 }
 
+let boardRequest=0
 async function board(force=false){
+  const requestId=++boardRequest
   show('board')
   const rows=el('rows')
   const note=el('boardNote')
@@ -384,21 +389,27 @@ async function board(force=false){
   }
   try{
     const list=await getBoard({force})
+    if(requestId!==boardRequest)return
     const content=document.createDocumentFragment()
     if(!list.length)content.append(emptyBoard())
     else list.forEach((row,index)=>content.append(scoreEntry(row,index)))
     el('boardLabels').hidden=!list.length
     rows.replaceChildren(content)
+    const own=rows.querySelector('.own-score')
+    if(own&&screen==='board'&&entry.done)rows.scrollTop=own.offsetTop-rows.offsetTop-(rows.clientHeight-own.offsetHeight)/2
     note.textContent=list.length
       ? 'Pro Spitzname zählt die höchste Punktzahl.'
       : 'Für den Dienstgrad zählt die Fahrzeit ohne Pausen.'
   }catch{
+    if(requestId!==boardRequest)return
     rows.replaceChildren()
     el('boardLabels').hidden=true
     note.textContent='Rangliste nicht erreichbar. Bitte versuche es später erneut.'
   }finally{
-    rows.removeAttribute('aria-busy')
-    el('reload').disabled=false
+    if(requestId===boardRequest){
+      rows.removeAttribute('aria-busy')
+      el('reload').disabled=false
+    }
   }
 }
 el('ranking').onclick=()=>board()
@@ -503,11 +514,8 @@ function finish(){
     pair.append(number,label)
     el('numbers').append(pair)
   }
-  replay=buildReplay(seed,inputs,run)
-  el('openBoard').hidden=true
-  el('send').disabled=false
-  el('nickname').disabled=false
-  el('sendHint').textContent='Ohne Konto · Spitzname und Fahrwerte sind öffentlich.'
+  entry={run:pendingRun(buildReplay(seed,inputs,run))}
+  keepRun(entry.run)
   setTimeout(()=>{
     show('end')
     const line=voice.finish(run,record,result.rank)
@@ -521,7 +529,7 @@ function finish(){
 
 // A later, lower-scoring run may be by someone else on this device.
 function rememberDriver(){
-  if(!lastCard||screen!=='end')return
+  if(!lastCard||(screen!=='end'&&!(screen==='board'&&entry.run)))return
   const name=nickname(el('nickname').value)
   if(lastCard.nickname===name)return
   lastCard.nickname=name
@@ -541,8 +549,82 @@ el('shareDialog').addEventListener('close',()=>{
   if(screen==='menu')queueShowcase()
 })
 
-let replay, submission=0
-try{el('nickname').value=localStorage.getItem('hpd.name')||''}catch{}
+// The same form follows the player from the board to the finish screen.
+// Naming a driver before the start never submits a score.
+const scoreForm=el('scoreForm')
+const driver=el('nickname')
+const send=el('send')
+let entry={}
+let publishedName=''
+try{
+  publishedName=nickname(localStorage.getItem('hpd.name'))
+  driver.value=publishedName
+}catch{}
+try{
+  entry.run=pendingRun(sessionStorage.getItem('hpd.pendingRun'))
+  if(entry.run)driver.value=nickname(sessionStorage.getItem('hpd.pendingName'))
+}catch{}
+
+function keepRun(run){
+  try{
+    sessionStorage.removeItem('hpd.pendingRun')
+    sessionStorage.removeItem('hpd.pendingName')
+    if(run){
+      sessionStorage.setItem('hpd.pendingName',nickname(driver.value))
+      sessionStorage.setItem('hpd.pendingRun',run.replay)
+    }
+  }catch{ /* The current page also works with private storage disabled. */ }
+}
+
+function showScoreForm(){
+  const onBoard=screen==='board'
+  const parent=el(onBoard?'boardEntry':'entry')
+  if(scoreForm.parentElement!==parent)parent.prepend(scoreForm)
+  const startFirst=onBoard&&!entry.run
+  const locked=!!entry.busy||(!onBoard&&!entry.run)
+  driver.disabled=send.disabled=locked
+  driver.required=!startFirst
+  driver.removeAttribute('aria-invalid')
+  send.querySelector('span').textContent=startFirst?'Fahrt starten':entry.busy?'Prüfung …':entry.done?'Geprüft':'Eintragen'
+  send.querySelector('use').setAttribute('href',startFirst?'#go':'#cup')
+  el('entryScore').hidden=!(onBoard&&entry.run)
+  el('entryScore').textContent=entry.run?points.format(entry.run.score)+' Pkt.':''
+  el('openBoard').hidden=!entry.done
+  el('sendHint').textContent=entry.message||(startFirst
+    ? 'Nach der Fahrt mit diesem Namen eintragen.'
+    : entry.run?'Ohne Konto · Name und Fahrwerte werden öffentlich.':'Diese Fahrt ist zu lang für die Rangliste.')
+}
+
+// On mobile the keyboard can cover the bottom half of the layout viewport.
+// Keep the field and the submit button together in the visible area.
+function fitDriverForm(){
+  const view=window.visualViewport
+  const overlay=el('overlay')
+  if(!view||!['end','board'].includes(screen))return
+  const typing=(driver===document.activeElement||overlay.classList.contains('entering-name'))
+    && view.height<innerHeight-65
+  overlay.classList.toggle('entering-name',typing)
+  if(typing){
+    overlay.style.setProperty('--name-height',view.height+'px')
+    overlay.style.setProperty('--name-top',view.offsetTop+'px')
+    const panel=scoreForm.closest('.panel')
+    const delta=driver.getBoundingClientRect().top-panel.getBoundingClientRect().top
+    panel.scrollTop+=delta-(panel.clientHeight-driver.offsetHeight)/2
+  }
+}
+driver.addEventListener('focus',fitDriverForm)
+window.visualViewport?.addEventListener('resize',fitDriverForm)
+window.visualViewport?.addEventListener('scroll',fitDriverForm)
+
+driver.oninput=()=>{
+  if(entry.run){
+    try{sessionStorage.setItem('hpd.pendingName',nickname(driver.value))}catch{}
+  }
+  if((entry.message||driver.hasAttribute('aria-invalid'))&&!entry.busy){
+    entry.message=''
+    showScoreForm()
+  }
+}
 el('hearAgain').onclick=()=>{
   if(screen==='end' && sound && quips){
     audio.enable(true)
@@ -550,33 +632,50 @@ el('hearAgain').onclick=()=>{
   }
 }
 el('openBoard').onclick=()=>board(true)
-el('scoreForm').onsubmit=async event=>{
+scoreForm.onsubmit=async event=>{
   event.preventDefault()
-  const name=nickname(el('nickname').value)
-  const hint=el('sendHint')
-  if(!name){
-    hint.textContent='Wähle 2–18 Zeichen aus Buchstaben, Ziffern, Leerzeichen, Punkt, Bindestrich und Unterstrich.'
+  if(!['end','board'].includes(screen)||send.disabled||entry.busy)return
+  const name=nickname(driver.value)
+  if(!name&&(entry.run||driver.value.trim())){
+    driver.setAttribute('aria-invalid','true')
+    el('sendHint').textContent='2–18 Zeichen. Erlaubt sind Buchstaben, Zahlen, Leerzeichen, Punkt, Bindestrich und Unterstrich.'
+    driver.focus()
     return
   }
-  if(screen!=='end'||el('send').disabled)return
+  driver.value=name
+  if(!entry.run){
+    if(screen==='board')openGallery(true,false)
+    return
+  }
   rememberDriver()
-  const token=++submission
-  el('send').disabled=el('nickname').disabled=true
-  hint.textContent='Fahrt wird geprüft …'
+  const current=entry
+  current.busy=true
+  current.message='Fahrt wird geprüft …'
+  showScoreForm()
   try{
-    const result=await submitScore(name,replay,percent=>{
-      if(submission===token)hint.textContent='Fahrt wird geprüft · '+percent+' %'
+    const result=await submitScore(name,current.run.replay,percent=>{
+      if(current===entry)el('sendHint').textContent=current.message='Fahrt wird geprüft · '+percent+' %'
     })
-    if(submission!==token)return
-    saveLocal('name',name)
-    el('openBoard').hidden=false
-    if(!result.rank)hint.textContent='Gültige Fahrt. Für die Top 30 hat es diesmal nicht gereicht.'
-    else if(result.improved)hint.textContent='Eingetragen! '+name+' liegt auf Platz '+result.rank+'.'
-    else hint.textContent='Für diesen Namen zählt bereits eine gleich gute oder bessere Fahrt auf Platz '+result.rank+'.'
+    if(current!==entry)return
+    if(result.rank&&!result.improved){
+      current.message='Für diesen Namen zählt bereits eine gleich gute oder bessere Fahrt auf Platz '+result.rank+'. Wähle bei Bedarf einen anderen Namen.'
+    }else{
+      keepRun(null)
+      current.run=null
+      current.done=true
+      if(result.rank){
+        publishedName=name
+        saveLocal('name',name)
+        current.message='Eingetragen! '+name+' liegt auf Platz '+result.rank+'.'
+      }else current.message='Gültige Fahrt. Für die Top 30 hat es diesmal nicht gereicht.'
+    }
+    if(screen==='board')board(true)
   }catch(error){
-    if(submission!==token)return
-    el('send').disabled=el('nickname').disabled=false
-    hint.textContent=error.constructor===Error?error.message:'Keine Verbindung zur Rangliste. Bitte erneut versuchen.'
+    if(current!==entry)return
+    current.message=error.constructor===Error?error.message:'Keine Verbindung zur Rangliste. Bitte erneut versuchen.'
+  }finally{
+    current.busy=false
+    if(current===entry&&['board','end'].includes(screen))showScoreForm()
   }
 }
 
@@ -726,7 +825,6 @@ async function start(){
   try{
     if(!draw)await prepare()
     if(screen!==origin||session!==mapSession)return
-    submission++
     seed=crypto.getRandomValues(new Uint32Array(1))[0]
     draw.setStage(stage.start)
     run=createRun(seed)

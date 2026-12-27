@@ -23,7 +23,15 @@ export function buildReplay(seed,inputs,state) {
   return ['HPD4', seed >>> 0, state.tick, state.score, pack(inputs)].join('.')
 }
 
-let cache, pending
+// A share card alone cannot prove a result. Only keep the last unsent run
+// in the current tab. The server still replays every input before publishing.
+export function pendingRun(replay) {
+  if(typeof replay!=='string'||replay.length>65536)return null
+  const match=/^HPD4\.\d{1,10}\.[1-9]\d{0,6}\.(\d{1,20})\.[\w-]*$/.exec(replay)
+  return match?{replay,score:BigInt(match[1])}:null
+}
+
+let cache, pending, revision = 0
 let fetchedAt = 0
 
 async function request(body){
@@ -46,17 +54,23 @@ async function request(body){
   }
 }
 
-async function loadBoard() {
+async function loadBoard(version) {
   const rows = await request()
   if (!Array.isArray(rows)) throw new Error('Ungültige Rangliste')
-  cache = rows.slice(0, 30)
-  fetchedAt = Date.now()
-  return cache
+  const list = rows.slice(0, 30)
+  if (version === revision) {
+    cache = list
+    fetchedAt = Date.now()
+  }
+  return list
 }
 
 export async function getBoard({ force = false } = {}) {
   if (!force && cache && Date.now() - fetchedAt < 60000) return cache
-  if (!pending) pending = loadBoard().finally(() => { pending = null })
+  if (!pending) {
+    const version = revision
+    pending = loadBoard(version).finally(() => { if (version === revision) pending = null })
+  }
   return pending
 }
 
@@ -70,6 +84,8 @@ export async function submitScore(name,replay,onProgress=()=>{}) {
     const data=await request({name,replay,cursor})
     if(!data.cursor){
       if(typeof data.improved!=='boolean')break
+      revision++
+      pending=null
       cache=undefined
       return data
     }
