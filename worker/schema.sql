@@ -3,7 +3,8 @@ CREATE TABLE IF NOT EXISTS scores (
   name TEXT NOT NULL,
   score TEXT NOT NULL,
   distance INTEGER NOT NULL,
-  speed INTEGER NOT NULL
+  speed INTEGER NOT NULL,
+  ticks INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS replay_checks (

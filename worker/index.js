@@ -116,14 +116,14 @@ async function saveScore(db, name, run, cursor) {
   const player = name.toLowerCase()
   const score = String(run.score)
   // Decimal text keeps exact BigInt scores. Compare digit count before lexical order.
-  const upsert = db.prepare(`INSERT INTO scores (player, name, score, distance, speed)
-    SELECT ?, ?, ?, ?, ? WHERE
+  const upsert = db.prepare(`INSERT INTO scores (player, name, score, distance, speed, ticks)
+    SELECT ?, ?, ?, ?, ?, ? WHERE
       (SELECT count(*) FROM scores WHERE (length(score), score) >= (length(?), ?)) < 30
     ON CONFLICT(player) DO UPDATE SET
       name = excluded.name, score = excluded.score,
-      distance = excluded.distance, speed = excluded.speed
+      distance = excluded.distance, speed = excluded.speed, ticks = excluded.ticks
     WHERE (length(excluded.score), excluded.score) > (length(scores.score), scores.score)`)
-    .bind(player, name, score, Math.round(run.distance), Math.round(run.bestSpeed), score, score)
+    .bind(player, name, score, Math.round(run.distance), Math.round(run.bestSpeed), run.tick, score, score)
   const [write, board] = await db.batch([
     upsert,
     db.prepare(`SELECT player FROM scores ${ORDER} LIMIT 30`),
@@ -209,7 +209,7 @@ export default {
       if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers })
       if (request.method === 'GET') {
         const { results } = await env.DB.prepare(
-          `SELECT name, score, distance, speed FROM scores ${ORDER} LIMIT 30`).all()
+          `SELECT name, score, distance, speed, ticks FROM scores ${ORDER} LIMIT 30`).all()
         return Response.json(results, { headers })
       }
       if (request.method !== 'POST') throw new Invalid(405, 'Methode nicht erlaubt.')

@@ -13,9 +13,10 @@ const short = 'HPD1.123.300.3962.'
 const long = 'HPD1.123.4564.1149309.FCS0cyS0PCS0cyTIEbgEKIQJ9CIktCYk9CsktBAktDwktBsktBAkqBzYBCikC5QxJPQgJLQ8JLQFJPQgJLQbJLQbJLQQJLQQJKgimAQopAqUESS0PCS0BSS0GyS0GySgJg'
 
 // Use the real schema and queries in an isolated SQLite database.
-function fixture(t) {
+function fixture(t, initialize) {
   const db = new DatabaseSync(':memory:')
   t.after(() => db.close())
+  initialize?.(db)
   db.exec(readFileSync(new URL('../worker/schema.sql', import.meta.url), 'utf8'))
   const DB = {
     prepare(sql) {
@@ -84,9 +85,36 @@ test('invalid input, tampering and rate limits cannot alter the board', async t 
   assert.deepEqual(await get(), [])
 })
 
+test('migrated scores keep unknown times until an actual improvement verifies the new time', async t => {
+  const { get, post } = fixture(t, db => {
+    db.exec(`CREATE TABLE scores (
+      player TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, score TEXT NOT NULL,
+      distance INTEGER NOT NULL, speed INTEGER NOT NULL
+    );
+    INSERT INTO scores VALUES ('archiv', 'Archiv', '3962', 297, 224);
+    INSERT INTO scores VALUES ('andy', 'Andy', '123', 45, 205);`)
+    db.exec(readFileSync(new URL('../worker/migrations/0001_score_ticks.sql', import.meta.url), 'utf8'))
+  })
+  const archive = { name: 'Archiv', score: '3962', distance: 297, speed: 224, ticks: null }
+  const initial = [archive, { name: 'Andy', score: '123', distance: 45, speed: 205, ticks: null }]
+  assert.deepEqual(await get(), initial)
+  // Matching a score cannot fill in the missing time of another drive.
+  assert.deepEqual(await post({ name: 'Archiv', replay: short }), { rank: 1, improved: false })
+  for (const ticks of [299, 301]) {
+    await post({ name: 'Andy', replay: short.replace('.300.', '.' + ticks + '.'), ticks: 300 }, 400)
+  }
+  assert.deepEqual(await get(), initial)
+  // Neither forged metadata nor equal scores may change the leaderboard order.
+  assert.deepEqual(await post({ name: 'Andy', replay: short, ticks: 99999 }), { rank: 2, improved: true })
+  assert.deepEqual(await get(), [archive, { ...archive, name: 'Andy', ticks: 300 }])
+})
+
 test('replays restore paired cars and only publish a complete personal best', async t => {
   const { post, get, db } = fixture(t)
-  const data = { name: 'Käptn. A_1', replay: long }
+  const data = { name: 'Käptn. A_1', replay: long, ticks: 100 }
+  await post({ name: data.name, replay: short })
+  const previous = await get()
+  assert.equal(previous[0].ticks, 300)
   let result = await post(data)
   assert.ok(result.cursor)
   const again = () => post({ ...data, cursor: result.cursor })
@@ -94,11 +122,11 @@ test('replays restore paired cars and only publish a complete personal best', as
   await post({ ...data, cursor: result.cursor, replay: short }, 409)
   await post({ ...data, cursor: result.cursor, replay: long.replace('HPD1', 'HPD2') }, 409)
   await Promise.all([again(), again()])
-  assert.deepEqual(await get(), [])
+  assert.deepEqual(await get(), previous)
   for (let i = 0; result.cursor && i < 30; i++) result = await again()
   assert.deepEqual(result, { rank: 1, improved: true })
   assert.deepEqual(await post({ name: 'KÄPTN. A_1', replay: short }), { rank: 1, improved: false })
-  assert.deepEqual(await get(), [{ name: data.name, score: '1149309', distance: 8639, speed: 465 }])
+  assert.deepEqual(await get(), [{ name: data.name, score: '1149309', distance: 8639, speed: 465, ticks: 4564 }])
   assert.equal(db.prepare('SELECT count(*) AS n FROM replay_checks').get().n, 0)
 })
 
@@ -142,13 +170,14 @@ test('HPD2, HPD3 and HPD4 resume the same six-bit inputs under their own rules a
     assert.equal(result.improved, true)
   }
   const board = await get()
-  assert.equal(board.find(entry => entry.name === 'Old').score, '3962')
+  assert.deepEqual(board.find(entry => entry.name === 'Old'),
+    { name: 'Old', score: '3962', distance: 297, speed: 224, ticks: 300 })
   assert.deepEqual(board.find(entry => entry.name === 'Previous'),
-    { name: 'Previous', score: '2370', distance: 509, speed: 237 })
+    { name: 'Previous', score: '2370', distance: 509, speed: 237, ticks: 498 })
   assert.deepEqual(board.find(entry => entry.name === 'Original'),
-    { name: 'Original', score: '53887', distance: 3711, speed: 385 })
+    { name: 'Original', score: '53887', distance: 3711, speed: 385, ticks: 2720 })
   assert.deepEqual(board.find(entry => entry.name === 'Current'),
-    { name: 'Current', score: String(run.score), distance: Math.round(run.distance), speed: Math.round(run.bestSpeed) })
+    { name: 'Current', score: String(run.score), distance: Math.round(run.distance), speed: Math.round(run.bestSpeed), ticks: run.tick })
   assert.equal(db.prepare('SELECT count(*) AS n FROM replay_checks').get().n, 0)
 })
 
@@ -178,7 +207,7 @@ test('HPD4 reproduces a long client drive including late traffic on the worker',
   for (let i = 0; result.cursor && i < 50; i++) result = await post({ name, replay, cursor: result.cursor })
   assert.deepEqual(result, { rank: 1, improved: true })
   assert.deepEqual(await get(), [{
-    name, score: String(run.score), distance: Math.round(run.distance), speed: Math.round(run.bestSpeed),
+    name, score: String(run.score), distance: Math.round(run.distance), speed: Math.round(run.bestSpeed), ticks: run.tick,
   }])
 })
 
@@ -188,9 +217,11 @@ test('abandoned replays expire and a full board rejects lower scores', async t =
   const { cursor } = await post(data)
   db.exec('UPDATE replay_checks SET expires = 0')
   await post({ ...data, cursor }, 409)
-  const insert = db.prepare('INSERT INTO scores VALUES (?, ?, ?, 40, 200)')
+  const insert = db.prepare('INSERT INTO scores (player, name, score, distance, speed) VALUES (?, ?, ?, 40, 200)')
   for (let i = 0; i < 30; i++) insert.run('p' + i, 'P' + i, String(9990 + i))
+  const previous = await get()
   assert.deepEqual(await post({ name: 'Andy', replay: short }), { rank: null, improved: false })
+  assert.deepEqual(await get(), previous)
   assert.equal((await get())[0].score, '10019')
   assert.equal((await get()).length, 30)
   assert.equal(db.prepare('SELECT count(*) AS n FROM replay_checks').get().n, 0)

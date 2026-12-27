@@ -297,30 +297,72 @@ el('overlay').onclick=event=>{
   if(event.target===el('overlay')&&['maps','quality','board','help','newsletter'].includes(screen))closePanel()
 }
 
+// Use the very same shield as the result screen. No textures or WebGL
+// work are needed to draw the board, even with all 30 entries visible.
+const shield=el('promotion').querySelector('.badge')
+function badgeFor(level){
+  const badge=shield.cloneNode(true)
+  badge.dataset.level=level
+  return badge
+}
+
+function scoreEntry(row,index){
+  const item=el('scoreEntry').content.firstElementChild.cloneNode(true)
+  const {name,score,ticks}=row
+  // Only verified simulation time determines a grade. Never infer one
+  // from points, top speed or distance on a legacy score.
+  const result=Number.isSafeInteger(ticks)&&ticks>0?rankAt(ticks):null
+  const place=item.querySelector('.place')
+  place.textContent=String(index+1).padStart(2,'0')
+  place.after(badgeFor(result?.rank.level??'unknown'))
+  item.querySelector('.driver').textContent=name
+  item.querySelector('.grade').textContent=result?.rank.title??'Frühere Fahrt'
+  item.querySelector('.driving-time').textContent=result?.time??'–'
+  const value=points.format(BigInt(score))
+  item.querySelector('.points').textContent=value
+  if(value.length>11)item.classList.add('long-score')
+  return item
+}
+
+function emptyBoard(){
+  const empty=el('emptyTemplate').content.firstElementChild.cloneNode(true)
+  const guide=el('rankList').cloneNode(true)
+  guide.removeAttribute('id')
+  guide.className='grade-guide'
+  empty.append(guide)
+  return empty
+}
+
 async function board(force=false){
   show('board')
   const rows=el('rows')
-  rows.textContent='Lade Rangliste …'
+  const note=el('boardNote')
   el('reload').disabled=true
+  rows.setAttribute('aria-busy','true')
+  note.textContent='Lade Rangliste …'
+  if(!force){
+    rows.replaceChildren()
+    rows.scrollTop=0
+    el('boardLabels').hidden=true
+  }
   try{
     const list=await getBoard({force})
-    rows.replaceChildren()
-    if(!list.length)rows.textContent='Noch keine Einträge. Hol dir Platz 1!'
-    for(const [i,row] of list.entries()){
-      const item=document.createElement('div')
-      item.className='entry'
-      const name=document.createElement('span')
-      name.textContent=row.name
-      const position=document.createElement('b')
-      position.textContent=String(i+1).padStart(2,'0')
-      const score=document.createElement('strong')
-      score.textContent=points.format(BigInt(row.score))
-      item.append(position,name,score)
-      rows.append(item)
-    }
+    const content=document.createDocumentFragment()
+    if(!list.length)content.append(emptyBoard())
+    else list.forEach((row,index)=>content.append(scoreEntry(row,index)))
+    el('boardLabels').hidden=!list.length
+    rows.replaceChildren(content)
+    note.textContent=list.length
+      ? 'Pro Spitzname zählt die höchste Punktzahl.'
+      : 'Für den Dienstgrad zählt die Fahrzeit ohne Pausen.'
   }catch{
-    rows.textContent='Die Rangliste ist gerade nicht erreichbar. Bitte versuche es später erneut.'
-  }finally{el('reload').disabled=false}
+    rows.replaceChildren()
+    el('boardLabels').hidden=true
+    note.textContent='Rangliste nicht erreichbar. Bitte versuche es später erneut.'
+  }finally{
+    rows.removeAttribute('aria-busy')
+    el('reload').disabled=false
+  }
 }
 el('ranking').onclick=()=>board()
 el('reload').onclick=()=>board(true)
@@ -361,11 +403,13 @@ el('fullscreen').onclick=async()=>{
 
 // The grade timeline is built once. While driving only the caption changes,
 // at most once per second, independently of the 3D render rate.
-for(const {title,seconds} of ranks.slice(1)){
+for(const {title,seconds,level} of ranks.slice(1)){
   const item=document.createElement('li')
   const time=document.createElement('strong')
   time.textContent=rankAt(seconds*HZ).time
-  item.append(time,title)
+  const name=document.createElement('span')
+  name.textContent=title
+  item.append(badgeFor(level),name,time)
   el('rankList').append(item)
 }
 let lastSecond=-1
@@ -381,6 +425,7 @@ function showRank(result){
   const {rank,next,remaining,progress,time}=result
   const card=el('promotion')
   card.dataset.level=rank.level
+  shield.dataset.level=rank.level
   el('driveDuration').textContent=time
   el('rankName').textContent=rank.title
   el('rankIndex').textContent=rank.level+' / '+(ranks.length-1)
