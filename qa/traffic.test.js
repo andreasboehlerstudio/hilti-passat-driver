@@ -1,12 +1,13 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {Box3,Color,Matrix4,Mesh,Scene,Vector3} from 'three'
-import {createTrafficVehicle,distantTraffic,selectTrafficDetail,signalVehicle} from '../src/traffic.js'
+import {Box3,Color,Scene,Vector3} from 'three'
+import {fleetSequence} from '../src/fleet-sequence.js'
+import {catalog,passengerStyles,freightStyles,vanStyles} from '../src/vehicle-catalog.js'
+import {createTrafficVehicle,repaintVehicle,distantTraffic,selectTrafficDetail,signalVehicle} from '../src/traffic.js'
 
-const models=['car','wagon','suv','van','sport','formula','truck']
+const models=Object.keys(catalog)
 function vehicle(style,compact=false,color=0x459def){
-  const id=models.indexOf(style)
-  return createTrafficVehicle(id<4?'car':style,color,id,compact)
+  return createTrafficVehicle(style,color,0,compact)
 }
 
 function validate(geometry){
@@ -53,7 +54,16 @@ for(const style of models){
     assert.ok(triangles(compact)>triangles([mid.object.geometry]))
     const size=bounds(near.object)
     assert.ok(bounds(mid.object).distanceTo(size)<.65,'medium silhouette')
-    const length=style==='truck'?16.4:style==='formula'?5.4:4.7
+    const length=freightStyles.includes(style)?16.4:style==='formula'?5.4:style==='mini'?4.1:4.7
+    const cap=freightStyles.includes(style)?12000:10500
+    assert.ok(triangles(compact)<cap,style+' mobile budget')
+    assert.equal(mid.object.geometry,eco.userData.detail.levels[1].object.geometry)
+    const previous=eco.userData.tint.clone()
+    repaintVehicle(full,0xab6728)
+    assert.equal(near.object.children[0].material.color.getHex(),0xab6728)
+    assert.equal(mid.object.material.color.getHex(),0xab6728)
+    assert.equal(full.userData.tint.getHex(),0xab6728)
+    assert.ok(eco.userData.tint.equals(previous))
     assert.ok(Math.abs(size.z-length)<.5,'vehicle length')
     const distance=mid.distance
     for(const direction of [-1,undefined,-1,1]){
@@ -75,61 +85,96 @@ for(const style of models){
   })
 }
 
-test('at 400 m each family shares one draw, including drivers with active signals',()=>{
+test('one distant draw retains every silhouette, colour, pose and active indicator',()=>{
   const scene=new Scene(),fleet=distantTraffic(scene)
   const groups=models.map(style=>vehicle(style))
-  const sizes=new Map(groups.map(g=>[g.name,bounds(g.userData.detail.levels[0].object)]))
-  const extra=vehicle('car',false,0x851922)
-  extra.position.set(3.75,.4,-400)
-  extra.rotation.y=Math.PI
+  groups.push(vehicle('car',false,0x851922))
+  const [mesh]=scene.children
+  assert.equal(scene.children.length,1)
+  const shader={uniforms:{},vertexShader:'',fragmentShader:''}
+  mesh.material.onBeforeCompile(shader)
+  const poses=shader.uniforms.fleetPoses.value,colors=shader.uniforms.fleetColours.value
+  const geo=mesh.geometry
+  const {position,vehicleSlot,treatment}=geo.attributes
   for(const compact of [false,true]){
     fleet.reset()
-    for(const [i,group] of [...groups,extra].entries()){
-      if(group!==extra)group.position.set(i-3,0,-400)
+    for(const [i,group] of groups.entries()){
+      group.position.set(i-3,.4,-400)
+      group.rotation.y=i%2?Math.PI:.2
       selectTrafficDetail(group,compact)
       fleet.place(group,400,compact)
-      signalVehicle(group,group!==extra,-1)
+      signalVehicle(group,i%2===0,-1)
     }
     fleet.flush()
-    assert.equal(scene.children.length,models.length)
-    for(const group of groups){
-      const batch=scene.getObjectByName('fleet:'+group.name)
-      assert.ok(batch.isInstancedMesh&&batch.visible)
-      const members=group.name==='car'?[group,extra]:[group]
-      assert.equal(batch.count,members.length)
-      validate(batch.geometry)
-      assert.deepEqual(new Set(batch.geometry.attributes.treatment.array),new Set([0,1,2]))
-      const proxySize=bounds(new Mesh(batch.geometry,batch.material))
-      assert.ok(proxySize.distanceTo(sizes.get(group.name))<.8,group.name+' distant silhouette')
-      for(const [i,member] of members.entries()){
-        const {detail,lights,blinker,tint}=member.userData
-        assert.equal(detail.visible,false)
-        assert.equal(lights.visible,false)
-        assert.equal(blinker.visible,member!==extra)
-        const matrix=new Matrix4(),color=new Color()
-        batch.getMatrixAt(i,matrix)
-        batch.getColorAt(i,color)
-        const pose=new Matrix4().compose(member.position,member.quaternion,member.scale)
-        assert.deepEqual(matrix.elements,pose.elements.map(Math.fround))
-        assert.equal(color.getHex(),tint.getHex())
-      }
+    assert.ok(mesh.visible&&geo.drawRange.count>0)
+    assert.ok(geo.drawRange.count<=groups.length*3*240)
+    const boxes=groups.map(()=>new Box3()),flags=groups.map(()=>new Set())
+    const p=new Vector3()
+    for(let i=0;i<geo.drawRange.count;i++){
+      const index=geo.index.getX(i)
+      const n=vehicleSlot.getX(index)
+      assert.ok(n>=0&&n<groups.length)
+      flags[n].add(treatment.getX(index))
+      boxes[n].expandByPoint(p.fromBufferAttribute(position,index))
     }
-    // A close driver must immediately regain its actual lights and body.
-    // The other car moves to slot zero with its own colour and orientation.
+    for(const [i,g] of groups.entries()){
+      const {detail,lights,blinker,tint}=g.userData
+      assert.equal(detail.visible,false)
+      assert.equal(lights.visible,false)
+      assert.equal(blinker.visible,i%2===0)
+      assert.deepEqual(flags[i],new Set([0,1,2]))
+      const size=boxes[i].getSize(new Vector3())
+      assert.ok(size.distanceTo(bounds(detail.levels[0].object))<.8,g.name+' distant silhouette')
+      assert.equal(new Color().fromArray(colors,4*i).getHex(),tint.getHex())
+      assert.ok(new Vector3().fromArray(poses,4*i).distanceTo(g.position)<1e-5)
+      assert.ok(Math.abs(poses[4*i+3]-Math.cos(g.rotation.y))<1e-5)
+      assert.ok(Math.abs(colors[4*i+3]-Math.sin(g.rotation.y))<1e-5)
+    }
+    const version=position.version
     fleet.reset()
-    groups[0].position.set(0,0,-2)
+    for(const g of groups)fleet.place(g,390,compact)
+    fleet.flush()
+    assert.equal(position.version,version,'do not stream unchanged buffers')
+    fleet.reset()
     fleet.place(groups[0],2,compact)
-    fleet.place(extra,400,compact)
+    fleet.place(groups.at(-1),400,compact)
     fleet.flush()
     assert.ok(groups[0].userData.detail.visible&&groups[0].userData.lights.visible)
-    const remaining=scene.children.filter(m=>m.visible)
-    assert.equal(remaining.length,1)
-    assert.equal(remaining[0].count,1)
-    const color=new Color(),matrix=new Matrix4()
-    remaining[0].getColorAt(0,color)
-    remaining[0].getMatrixAt(0,matrix)
-    assert.equal(color.getHex(),extra.userData.tint.getHex())
-    assert.deepEqual(matrix.elements,extra.matrix.elements.map(Math.fround))
-    assert.equal(scene.children.reduce((sum,m)=>sum+m.count,0),1)
+    assert.equal(new Color().fromArray(colors).getHex(),0x851922)
+    for(let j=0;j<geo.drawRange.count;j++)assert.equal(vehicleSlot.getX(geo.index.getX(j)),0)
+    fleet.reset()
+    fleet.flush()
+    assert.equal(mesh.visible,false)
+    assert.equal(geo.drawRange.count,0)
   }
+})
+
+test('shuffled traffic rotates all body styles independently of the replay',()=>{
+  const orders=new Set()
+  for(let seed=10;seed<75;seed++){
+    const next=fleetSequence(seed),repeat=fleetSequence(seed)
+    let lastCar,lastTruck
+    for(let lap=0;lap<4;lap++){
+      for(const [kind,styles] of [['car',passengerStyles],['truck',freightStyles]]){
+        const deck=[]
+        for(let i=0;i<styles.length;i++){
+          const item=next(kind)
+          assert.deepEqual(item,repeat(kind))
+          assert.ok(Number.isInteger(item.color))
+          deck.push(item.style)
+          if(kind==='car'){
+            assert.ok(!vanStyles.includes(lastCar)||!vanStyles.includes(item.style))
+            assert.notEqual(lastCar,item.style)
+            lastCar=item.style
+          }else{
+            assert.notEqual(lastTruck,item.style)
+            lastTruck=item.style
+          }
+        }
+        assert.deepEqual(new Set(deck),new Set(styles))
+        if(kind==='truck'&&lap===0)orders.add(deck.join(','))
+      }
+    }
+  }
+  assert.ok(orders.size>20)
 })

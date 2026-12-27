@@ -6,12 +6,14 @@ import { fleetLogo } from './fleet-logo.js'
 import { studioLight } from './studio-light.js'
 import { graphicsProfile } from './device.js'
 
+import {catalog,freightStyles,passengerStyles} from './vehicle-catalog.js'
+
 const picker=document.querySelector('select')
-// Style, body colour, orbit centre in metres, wheelbase correction.
-const specs = {
-  passat:[0,0,.71,1], car:[0,0x304f76,.69,.97], wagon:[1,0x899aa6,.706,.97],
-  suv:[2,0x993630,.793,.97], van:[3,0xf2eee7,1.046,.97], sport:[4,0xfda90b,.57,1],
-  formula:[5,0x127b85,.45,1.09], truck:[6,0x245688,1.91,3.36],
+for(const [label,keys] of [['Pkw und Transporter',passengerStyles],['Rennwagen',['sport','formula']],['Lkw',freightStyles]]){
+  const group=document.createElement('optgroup')
+  group.label=label
+  for(const key of keys)group.append(new Option(catalog[key][3],key))
+  picker.append(group)
 }
 const canvas=document.querySelector('canvas')
 const status=document.querySelector('[role=status]')
@@ -50,7 +52,7 @@ async function start(){
     const width=truck?(end?6.2:view==='hero'?(camera.aspect<1?10.95:16.94):19.1):end?3.12:carWidth*Math.max(1,lengthScale)
     const carHeight=innerHeight<480?3.59:3.15
     const height=truck?(view==='floor'?20:end?9.8:10.1)
-      :view==='floor'?6.67*lengthScale:carHeight*(picker.value==='van'?1.105:1)
+      :view==='floor'?6.67*lengthScale:carHeight*(['van','courier','service','bus','offroad'].includes(picker.value)?1.15:1)
     return Math.max(height,width/camera.aspect)*.5/Math.tan(camera.fov*Math.PI/360)
   }
   function draw(){
@@ -73,6 +75,7 @@ async function start(){
     renderer.setPixelRatio(Math.min(profile.pixelRatio,Math.sqrt(profile.maxPixels/(innerWidth*innerHeight))))
     renderer.setSize(innerWidth,innerHeight,false)
     controls.maxDistance=radius('floor')*2
+    camera.far=Math.max(140,controls.maxDistance+14)
     tween=null
     if(active){
       const p=toPolar(active)
@@ -126,18 +129,18 @@ async function start(){
     orient(p)
   })
   function show(key){
-    const [id,paint,height,scale]=specs[key]
+    const [paint,height,scale]=catalog[key]??[0,.71,1]
     picker.value=key
     if(car)scene.remove(car)
     if(!garage.has(key)){
-      const model=createTrafficVehicle(id<4?'car':key,paint,id,profile.compact)
+      const model=createTrafficVehicle(key,paint,0,profile.compact)
       // Stay at studio detail even when zoomed out on tall phones.
       model.userData.detail.autoUpdate=false
       garage.set(key,model)
     }
     car=garage.get(key)
     scene.add(car)
-    truck=key==='truck'
+    truck=freightStyles.includes(key)
     lengthScale=scale
     shadows.scale.set(truck?1.32:1,1,scale)
     for(const s of tyreShadows)s.visible=!truck
@@ -157,7 +160,7 @@ async function start(){
   })
   window.addEventListener('resize',resize)
   const key=new URLSearchParams(location.search).get('fahrzeug')
-  show(Object.hasOwn(specs,key)?key:'passat')
+  show(Object.hasOwn(catalog,key)?key:'passat')
   status.hidden=true
 }
 

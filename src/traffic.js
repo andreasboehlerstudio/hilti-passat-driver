@@ -1,4 +1,9 @@
-import { semi, livery } from './traffic-truck.js'
+import {createHorizonBatch} from './traffic-batch.js'
+import {semi,trailerFar} from './traffic-truck.js'
+import { compactCar, compactMid } from './traffic-compact.js'
+import { outdoorCar, outdoorMid } from './traffic-outdoors.js'
+import {vanGraphics} from './traffic-vans.js'
+import { compactStyles, outdoorStyles, freightStyles, vanStyles } from './vehicle-catalog.js'
 import { roadCar } from './traffic-cars.js'
 import { tallCar } from './traffic-utility.js'
 import * as THREE from 'three';
@@ -9,7 +14,31 @@ const shapes = new Map();
 const carStyles = ['car', 'wagon', 'suv', 'van'];
 const paints = new Map();
 const distanceModels = new Map();
-const distanceFinish = new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, vertexColors: true, roughness: 0.39, metalness: 0.22 });
+const midPaints=new Map()
+const paintTag=0xff00ff
+// Opaque middle-distance meshes use magenta as a reserved paint mask.
+// Sharing geometry across paint jobs keeps the pool bounded by body styles.
+function finishFor(hex,mid=false){
+  const pool=mid?midPaints:paints
+  if(!pool.has(hex)){
+    const mat=new THREE.MeshStandardMaterial({
+      color:hex,side:THREE.DoubleSide,vertexColors:true,
+      metalness:mid?.22:.396,roughness:mid?.39:.201,envMapIntensity:mid?1:.91,
+    })
+    if(mid)mat.onBeforeCompile=shader=>{
+      shader.vertexShader='varying float painted;\n'+shader.vertexShader.replace(
+        '#include <color_vertex>',`
+          #include <color_vertex>
+          painted=float(color.r>0. && color.r==color.b && color.g==0.);
+        `)
+      shader.fragmentShader='varying float painted;\n'+shader.fragmentShader.replace(
+        '#include <color_fragment>',
+        'diffuseColor.rgb = painted>.5 ? diffuseColor.rgb*vColor.r : vColor.rgb;')
+    }
+    pool.set(hex,mat)
+  }
+  return pool.get(hex)
+}
 const trim = new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, vertexColors: true, roughness: 0.68, metalness: 0.14 });
 const glass = new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, vertexColors: true, roughness: 0.11, metalness: 0.32, envMapIntensity: 1.52 });
 // The glass and chrome share a batch. Only cool tinted panes reflect the
@@ -288,8 +317,9 @@ function fenders({ paint, matte }, stations, front, rear, cladding = false) {
 // Wheels use the same material batches as the body. Only vertices marked
 // with an axle centre turn. Callipers, liners and bodywork stay fixed.
 function wheelPair({ matte, shiny, style, compact }, z, outside, radius, width, open=false) {
-  const truck=style==='truck', sport=style==='sport', steel=truck||style==='van'
-  const rim=steel?.597:sport?.756:style==='suv'?.684:open?.714:.674
+  const truck=freightStyles.includes(style), sport=style==='sport', steel=truck||vanStyles.includes(style)
+  const rugged=style==='pickup'||style==='offroad'
+  const rim=steel?.597:sport?.756:style==='suv'?.684:open?.714:rugged?.56:style==='coupe'?.616:.674
   const n=compact?(truck?12:16):(truck?24:32)
   const tau=Math.PI*2
   for(const side of sides){
@@ -307,12 +337,12 @@ function wheelPair({ matte, shiny, style, compact }, z, outside, radius, width, 
         ring(matte,0x07080b,[[1.002,-width*t-.004],[1.002,-width*t+.004]])
     }
     ring(shiny,0x191b21,[[0,-.013],[rim,-.013],[rim,.005]])
-    ring(shiny,open?0x383c46:0xc2c9cf,[[rim-.041,.001],[rim-.027,.011],[rim,.006]])
+    ring(shiny,open||rugged?0x383c46:0xc2c9cf,[[rim-.041,.001],[rim-.027,.011],[rim,.006]])
     const disc=rim-.134
     if(!steel&&!open){
       ring(shiny,0x73767a,[[.12,-.009],[disc,-.009]])
       if(!compact)ring(shiny,0x46494f,[[disc-.035,-.007],[disc-.019,-.007]])
-      matte.box(sport?0xf2331d:0x434a50,side*(outside-.003),radius,z+.39*radius,.008,.42*radius,.176*radius)
+      matte.box(sport||style==='hatch'?0xf2331d:0x434a50,side*(outside-.003),radius,z+.39*radius,.008,.42*radius,.176*radius)
     }
     const start=shiny.positions.length/3
     function circle(r,a,size,d,tint,k=6){
@@ -326,21 +356,40 @@ function wheelPair({ matte, shiny, style, compact }, z, outside, radius, width, 
         const a=i*tau/8
         shiny.quad(0x454954,point(.3,a,.012),point(.62,a+.14,.006),point(.62,a+.23,.006),point(.3,a+.18,.012))
       }
+    }else if(style==='mini'||style==='coupe'){
+      // Contrasting pressed wheels for the city car and a deep chrome
+      // lip with a recessed centre on the fastback.
+      const retro=style==='coupe'
+      if(retro)ring(matte,0xeae5d5,[[.756,.001],[.799,.001]])
+      ring(shiny,retro?0x404550:0xf5ebd6,[[.10,.018],[.267,.027],[.407,.003],[rim-.027,.014]])
+      ring(shiny,0xe0e2e4,[[.104,.026],[.241,.032],[.32,.014]])
+      for(let j=0;j<(retro?5:9);j++)circle(retro?.432:.491,tau*j/(retro?5:9),
+        retro?.096:.062,.016,0x151b21,compact?5:8)
+    }else if(rugged){
+      ring(shiny,0x25292e,[[.12,.02],[rim-.038,.013]])
+      const spokes=style==='pickup'?6:8
+      for(let j=0;j<spokes;j++){
+        const a=tau*j/spokes
+        shiny.quad(style==='pickup'?0x999fa3:0x60615c,
+          point(.164,a-.224,.019),point(rim-.04,a-.12,.015),
+          point(rim-.04,a+.12,.015),point(.164,a+.224,.019))
+        if(!compact)circle(rim-.064,a+.25,.023,.019,0xc0c3c6)
+      }
     }else if(steel){
       ring(shiny,0x8e969d,[[.10,.014],[.245,.018],[.37,-.001],[rim-.054,.002]])
       ring(shiny,0xc0c7ca,[[.194,.021],[.255,.02]])
       const vents=truck?10:12
       for(let i=0;i<vents;i++)circle(.415,tau*i/vents,.073,.005,0x11151c,compact?5:9)
     }else{
-      const count=sport?7:style==='suv'?6:5
-      const color=sport?0x8c939b:style==='wagon'?0xcbcdd3:0xe6e7ea
+      const count=sport?7:style==='suv'?6:style==='hatch'?8:5
+      const color=sport?0x8c939b:style==='wagon'?0xcbcdd3:style==='hatch'?0x50565c:0xe6e7ea
       for(let i=0;i<count;i++){
         const a=i*tau/count
         const flare=style==='wagon'?.168:style==='suv'?.073:sport?.126:.115
-        const bias=style==='car'?.146:style==='wagon'?.038:0
+        const bias=style==='car'?.146:style==='wagon'?.038:style==='hatch'?.194:0
         for(const sign of sides){
           const tip=a+sign*flare+bias
-          const w=style==='suv'?.105:sport?.04:.066
+          const w=style==='suv'?.105:sport?.04:style==='hatch'?.083:.066
           const root=a+sign*.085
           const l=point(.099,root-.19,.021), r=point(.099,root+.19,.021)
           const b=point(rim-.02,tip-w,.006), c=point(rim-.02,tip+w,.006)
@@ -384,7 +433,8 @@ function plate({ matte, style }, y, z) {
   stamp(0x515359, -0.064, -0.014, 0.029, 0.028, 0.021);
   stamp(0xdbe1df, -0.064, -0.014, 0.017, 0.017, 0.022);
   const digits = [0x3f, 0x06, 0x5b, 0x4f, 0x66, 0x6d, 0x7d, 0x07, 0x7f, 0x6f];
-  const serial = { wagon: 728, suv: 346, van: 482, truck: 619, sport: 916 }[style] || 875;
+  const serial = { wagon:728, suv:346, van:482, courier:569, service:277, truck:619, sport:916, hatch:293, coupe:702, mini:161,
+    pickup:589, offroad:274, bus:687, tanker:604, container:925, reefer:413, curtain:466, cargo:873 }[style] || 875;
   const code = [0x71, 0x73, 0, 0x76, 0x38, ...String(serial).split('').map(n => digits[n])];
   for (const [i, bars] of code.entries()) {
     const x = (i - 3.5) * 0.054 + 0.018;
@@ -725,12 +775,17 @@ function formula(parts) {
 const tools = {wheelPair, plate, headlightGlow, rearSignal,fenders}
 function buildModel(style, compact) {
   const parts = {
-    style, compact, paint: new Batch(), matte: new Batch(), shiny: new Batch(),
+    style, variant:freightStyles.indexOf(style), compact, paint: new Batch(), matte: new Batch(), shiny: new Batch(),
     lights: new Batch(), indicator: new Batch(),
   };
   if (style === 'formula') formula(parts);
-  else if (style === 'truck') semi(parts, tools);
-  else if (style === 'van' || style === 'suv') tallCar(parts, style === 'van', tools);
+  else if (parts.variant>=0) semi(parts, tools);
+  else if (compactStyles.includes(style)) compactCar(parts, tools);
+  else if (outdoorStyles.includes(style)) outdoorCar(parts, tools);
+  else if (vanStyles.includes(style) || style === 'suv') {
+    tallCar(parts, vanStyles.includes(style), tools);
+    if(style==='courier'||style==='service')vanGraphics(parts.matte,style,false)
+  }
   else roadCar(parts, style === 'sport', style === 'wagon', tools);
   return {
     paint: parts.paint.finish(), matte: parts.matte.finish(), shiny: parts.shiny.finish(),
@@ -740,18 +795,18 @@ function buildModel(style, compact) {
 
 // Beyond ~40 screen pixels across, the silhouette and active lamps carry the
 // identity of a vehicle. Bake all opaque surfaces into one draw at this range.
-function distantBody(style, color) {
-  const key = style + ':' + color;
-  if (distanceModels.has(key)) return distanceModels.get(key);
+function distantBody(style) {
+  if (distanceModels.has(style)) return distanceModels.get(style);
+  const color=paintTag;
   const body = new Batch();
-  const truck = style === 'truck';
+  const truck = freightStyles.includes(style);
   const race = style === 'formula';
   const sport = style === 'sport';
   const wagon = style === 'wagon';
   if (truck) {
     // The full-size lamp batch stays on the vehicle. Keep recesses just
     // behind those lenses while collapsing the cab to a few swept sections.
-    const steel=0x6a737c, alloy=0xb3bdc6, navy=0x12304a, ice=0x058daa
+    const steel=0x6a737c, alloy=0xb3bdc6
     const front=[
       [.283,1.136,-7.984],[.434,1.219,-8.102],[1.121,1.231,-8.089],
       [1.961,1.229,-8.074],[2.963,1.197,-7.898],[3.366,1.152,-7.667],
@@ -779,23 +834,7 @@ function distantBody(style, color) {
     }
     body.add(new THREE.CircleGeometry(.129,10).rotateY(Math.PI).translate(0,1.542,-8.161),silver)
     fascia(white,.65,.116,.265,.265,-8.157)
-    body.box(0x394147,0,1.055,1.362,2.531,.191,13.484)
-    body.box(0xe6e8e7,0,2.524,1.348,2.466,2.764,13.514)
-    body.box(alloy,0,3.897,1.339,2.549,.103,13.535)
-    body.box(charcoal,0,.828,7.978,2.456,.312,.202)
-    body.box(alloy,0,.409,8.014,2.423,.159,.138)
-    const rear=(c,x,y,w,h,z=8.12)=>body.quad(c,[x-w/2,y-h/2,z],[x+w/2,y-h/2,z],
-      [x+w/2,y+h/2,z],[x-w/2,y+h/2,z])
-    rear(charcoal,0,2.494,.052,2.737)
-    rear(white,0,.816,.518,.117,8.104)
-    rear(navy,.598,2.16,.393,.197)
-    rear(white,.598,2.16,.327,.134,8.135)
-    for(const x of [-.717,-.462]){
-      body.add(new THREE.CircleGeometry(.107,8).translate(x,2.16,8.132),0xb41720)
-      body.add(new THREE.CircleGeometry(.081,8).translate(x,2.16,8.137),white)
-      rear(charcoal,x,2.16,.088,.071,8.143)
-    }
-    livery(body,(a,b)=>[(a-3.92)*.355+Math.sign(a-3.92)*.143,2.785+b*.355,8.133],true)
+    trailerFar(body,freightStyles.indexOf(style),false)
     for(const s of sides){
       body.grid(color,1,front.length-1,(u,v,i,j)=>{
         const [y,w]=front[j]
@@ -820,37 +859,11 @@ function distantBody(style, color) {
         [s*1.188,.901,-7.949],[s*.856,.901,-8.133],s>0)
       body.box(steel,s*1.031,.662,-5.153,.402,.607,1.828)
       for(const z of [-5.735,-4.573])flank(charcoal,z,.368,.086,.588)
-      for(const y of [.51,.776])body.box(alloy,s*1.163,y,.661,.073,.116,5.571)
-      for(const z of [-1.905,.379,3.126])flank(charcoal,z,.464,.084,.543,1.108)
-      body.box(charcoal,s*1.019,.471,7.217,.46,.66,.077)
-      // Same door artwork, extrusion positions and swept colour bands as
-      // the close mesh, with the channels and hinges represented by quads.
-      flank(alloy,-5.391,3.794,13.47,.062)
-      flank(0xffc040,-5.321,1.221,13.282,.038)
-      for(const z of [-5.391,8.035])flank(alloy,z,1.159,.088,2.712)
-      body.quad(navy,[s*1.247,1.319,-5.329],[s*1.247,1.319,7.964],
-        [s*1.247,1.512,7.964],[s*1.247,1.784,-5.329],s>0)
-      flank(ice,-5.329,1.816,13.293,.062)
-      livery(body,(a,b)=>[s*1.251,2.472+b*.916,1.329-s*(a-3.065)*.916])
-      rear(navy,s*.614,2.386,1.075,.118)
-      rear(ice,s*.614,2.469,1.075,.032)
-      rear(0xc71d25,s*1.163,2.497,.043,2.58)
-      for(const y of [1.212,3.771])rear(0xc71d25,s*.614,y,1.121,.044)
-      rear(0xcd1220,s*.614,1.782,.584,.193)
-      rear(0xffb521,s*.614,1.782,.494,.108,8.136)
-      for(const x of [.139,.987]){
-        rear(steel,s*x,2.509,.05,2.726,8.162)
-        rear(alloy,s*(x+.009),2.509,.017,2.726,8.177)
-        rear(charcoal,s*(x>.5?x-.09:x+.09),1.425,.226,.083,8.181)
-      }
-      for(const y of [1.442,2.102,2.903,3.609])rear(steel,s*1.161,y,.181,.076,8.155)
-      rear(black,s*.928,.825,.611,.241)
-      rear(0x700815,s*.928,.829,.563,.176,8.136)
-      rear(0xd91b24,s*.789,.411,.45,.041,8.094)
-      body.box(charcoal,s*.797,.599,8.007,.122,.457,.142)
-      body.quad(0xd71123,[s*.47-.11,.905,8.107],[s*.47,.731,8.107],
-        [s*.47+.11,.905,8.107],[s*.47,.916,8.107])
     }
+  } else if (compactStyles.includes(style)) {
+    compactMid(body,style,color)
+  } else if (outdoorStyles.includes(style)) {
+    outdoorMid(body,style,color)
   } else if (race) {
     body.hull(color, [[-2.6, 0.1, 0.13, 0.247], [-0.642, 0.36, 0.102, 0.561],
       [0.65, 0.361, 0.1, 0.957], [2.216, 0.174, 0.164, 0.42]], true);
@@ -871,8 +884,9 @@ function distantBody(style, color) {
       body.box(color, side * 0.587, 0.784, 2.454, 0.048, 0.441, 0.467);
       body.box(color, side * 0.542, 0.33, 0.182, 0.48, 0.442, 1.674);
     }
-  } else if (style === 'van' || style === 'suv') {
-    tallBody({ paint: body, matte: body, shiny: body }, style === 'van', color);
+  } else if (vanStyles.includes(style) || style === 'suv') {
+    tallBody({ paint: body, matte: body, shiny: body }, vanStyles.includes(style), color);
+    if(style==='courier'||style==='service')vanGraphics(body,style,true)
   } else {
     // The full-resolution emitters stay on the car when this level cuts
     // in. Match their lamp heights, wrap, window rake and bumper positions.
@@ -1009,7 +1023,8 @@ function distantBody(style, color) {
       }
     }
   }
-  const axles = truck ? [-6.963, -3.584, 4.197, 5.406, 6.615] : race ? [-1.742, 1.806] : [-1.406, 1.408];
+  const customWheels=compactStyles.includes(style)||outdoorStyles.includes(style)
+  const axles = customWheels ? [] : truck ? [-6.963, -3.584, 4.197, 5.406, 6.615] : race ? [-1.742, 1.806] : [-1.406, 1.408];
   const outer = truck ? 1.234 : race ? .984 : sport ? 1.017 : .945;
   for (const z of axles) {
     const r = truck ? .498 : race ? .36 : style === 'suv' ? .39 : .341;
@@ -1020,7 +1035,7 @@ function distantBody(style, color) {
       body.add(new THREE.CylinderGeometry(r,r,width,10)
         .rotateZ(Math.PI / 2).translate(s*(outer-width/2),r,z),0x11151a);
       const point=(h,angle,d=.006)=>[s*(outer+d),r+h*r*Math.cos(angle),z+h*r*Math.sin(angle)]
-      const metal = truck || style==='van';
+      const metal = truck || vanStyles.includes(style);
       const size=metal?.585:sport?.756:.67;
       body.add(new THREE.CircleGeometry(size*r,10).rotateY(s*Math.PI/2)
         .translate(s*(outer+.004),r,z),race?0x262b31:metal?0x848b92:0x484c54);
@@ -1033,37 +1048,43 @@ function distantBody(style, color) {
     }
   }
   const geometry = body.finish();
-  distanceModels.set(key, geometry);
+  distanceModels.set(style, geometry);
   return geometry;
 }
 
-// Tiny silhouettes: one shared geometry and one instanced draw per vehicle
-// family. Only body paint is tinted. Lights keep their colours at dusk.
+// Silhouettes share one draw across vehicle families. Only tagged surfaces
+// use the chosen paint, while lamps retain their colours at dusk.
 function proxyBody(style) {
   const mesh = new Batch()
-  const paintTag = 0xff00ff
   const head = 0xfff0ce, tail=0xfb192c
-  const truck=style==='truck', race=style==='formula', van=style==='van'
+  const truck=freightStyles.includes(style), race=style==='formula', van=vanStyles.includes(style)
   const wagon=style==='wagon', sport=style==='sport', suv=style==='suv'
-  const h=van?1.93:suv?1.685:wagon?1.52:sport?1.2:1.43
-  const y=van?1.02:suv?1.105:sport?.793:.965
-  const l=sport?2.35:2.3
-  const cab=wagon||van||suv
-  const lamp=(front,x,height,z,w,d)=>{
+  const hatch=style==='hatch',mini=style==='mini',coupe=style==='coupe'
+  const pickup=style==='pickup',offroad=style==='offroad',bus=style==='bus'
+  const h=van?1.93:suv?1.685:wagon?1.52:sport?1.2:hatch?1.445:mini?1.547:coupe?1.318:1.43
+  const y=van?1.02:suv?1.105:sport?.793:coupe?.921:.965
+  const l=sport?2.35:hatch?2.14:mini?2.05:coupe?2.345:2.3
+  const cab=wagon||van||suv||hatch||mini
+  function rectangle(color,x,height,z,w,d){
     const x0=x-w/2,x1=x+w/2
-    mesh.quad(front?head:tail,[x0,height,z],[x1,height,z],[x1,height+d,z],[x0,height+d,z],front)
+    mesh.quad(color,[x0,height,z],[x1,height,z],[x1,height+d,z],[x0,height+d,z],z<0)
+  }
+  const lamp=(front,x,height,z,w,d)=>rectangle(front?head:tail,x,height,z,w,d)
+  // At this distance a cabin is four panes, not a fully enclosed hull.
+  function windows(lo,hi,start,end,roofStart,roofEnd,w,top){
+    const lower=(s,z)=>[w*s,lo,z],upper=(s,z)=>[top*s,hi,z]
+    for(const s of sides)mesh.quad(windowTint,lower(s,start),lower(s,end),upper(s,roofEnd),upper(s,roofStart),s>0)
+    mesh.quad(windowTint,lower(-1,start),lower(1,start),upper(1,roofStart),upper(-1,roofStart),true)
+    mesh.quad(windowTint,lower(-1,end),lower(1,end),upper(1,roofEnd),upper(-1,roofEnd))
   }
   if(truck){
     mesh.box(paintTag,0,2.2,-6.91,2.43,3.54,2.58)
-    mesh.box(0x192331,0,2.46,-8.213,2.29,1.08,.04)
-    mesh.box(charcoal,0,1.13,-8.219,1.8,1.25,.04)
-    mesh.box(0xf2eeea,0,2.54,1.35,2.54,2.82,13.55)
-    mesh.box(charcoal,0,.845,1.28,2.42,.61,13.64)
-    mesh.box(0x245076,0,2.2,1.34,2.56,.158,13.54)
+    rectangle(0x192331,0,1.92,-8.213,2.29,1.08)
+    rectangle(charcoal,0,.505,-8.219,1.8,1.25)
+    trailerFar(mesh,freightStyles.indexOf(style),true)
     for(const x of [-.9,.9]){
       lamp(true,x,.68,-8.26,.46,.214)
-      lamp(false,x,.59,8.19,.47,.23)
-      mesh.box(0x7c838c,x,.5+2,8.14,.074,2.69,.035)
+      lamp(false,x,.734,8.19,.49,.185)
     }
   }else if(race){
     mesh.box(paintTag,0,.32,0,1.32,.42,3.77)
@@ -1072,27 +1093,54 @@ function proxyBody(style) {
     mesh.box(charcoal,0,.86,2.45,1.26,.29,.45)
     mesh.box(paintTag,0,.742,.72,.44,.49,.5)
     lamp(false,0,.303,2.53,.204,.188)
+  }else if(pickup||bus||offroad){
+    const w=pickup?.968:bus?.931:.95
+    const front=pickup?-2.46:bus?-2.37:-2.22, back=pickup?2.46:bus?2.37:2.17
+    const low=bus?.17:.247, belt=bus?1.06:1.17
+    const cabStart=bus?-2.26:-1.13, cabEnd=pickup?.89:back
+    const top=bus?2:pickup?1.84:1.96
+    mesh.box(paintTag,0,(belt+low)/2,(front+back)/2,2*w,belt-low,back-front)
+    windows(belt-.035,top-.036,cabStart,cabEnd,cabStart+.39,cabEnd-.12,w*.94,w*.886)
+    mesh.box(bus?0xfff8ea:paintTag,0,top-.044,(cabStart+cabEnd+.33)/2,1.77,.102,cabEnd-cabStart-.37)
+    if(pickup){
+      mesh.box(charcoal,0,belt+.001,1.611,1.72,.035,1.409)
+      mesh.box(black,0,.362,2.46,1.91,.198,.087)
+    }else if(offroad){
+      mesh.box(charcoal,0,2.044,.619,1.59,.131,2.39)
+      mesh.add(new THREE.CylinderGeometry(.398,.398,.278,8).rotateX(Math.PI/2).translate(0,1.046,2.301),charcoal)
+    }else{
+      mesh.box(0xf5ebd6,0,2.074,.136,1.53,.168,3.98)
+      mesh.box(0xfff8ea,0,1.117,0,1.879,.14,4.76)
+      for(const z of [-.703,.273,1.277])mesh.box(white,0,1.549,z,1.763,.81,.096)
+    }
+    rectangle(charcoal,0,.592,front-.02,.99,.328)
+    rectangle(0xe4e3df,0,.479,back+.02,.55,.124)
+    for(const s of sides){
+      lamp(true,s*.682,bus?.647:.797,front-.05,.395,.147)
+      lamp(false,s*.809,bus?.619:.724,back+.041,.156,.332)
+    }
   }else{
-    const w=sport?1:.93
+    const w=sport?1:mini?.88:coupe?.955:.93
     mesh.hull(paintTag,[[-l,w*.87,.226,y-.143],[-1.42,w,.16,y],[1.76,w,.165,y+.025],[l,w*.9,.2,y-.027]],true)
-    mesh.hull(windowTint,[[van?-1.495:-1.152,.834,y-.048,y],[-.32,.74,y-.043,h],[cab?1.57:.698,.75,y-.032,h],[cab?2.155:1.77,.816,y-.047,y]],true)
-    mesh.box(paintTag,0,h-.028,cab?.63:.194,1.36,.083,cab?1.917:1.04)
+    windows(y-.045,h-.027,van?-1.495:-1.152,van?.32:cab?l-.145:1.77,-.32,van?.3:cab?l-.73:.698,.824,.721)
+    mesh.box(mini?0xfff9ea:paintTag,0,h-.028,cab?(l-1.04)*.5:.194,1.45,.083,cab?l-.383:1.04)
+    if(hatch)mesh.box(charcoal,0,h-.02,1.558,1.549,.081,.361)
     if(van){
       mesh.box(paintTag,0,1.458,1.216,1.78,.896,2.112)
       mesh.box(windowTint,0,1.5,2.276,1.505,.589,.025)
     }
-    mesh.box(charcoal,0,y-.429,-l,.97,.366,.066)
-    mesh.box(0xe4e3df,0,y-.366,l,.55,.124,.05)
+    rectangle(charcoal,0,y-.612,-l-.02,.97,.366)
+    rectangle(0xe4e3df,0,y-.428,l+.02,.55,.124)
     for(const s of sides){
       lamp(true,.666*s,y-.292,-l-.05,.432,.126)
       lamp(false,(van?.792:.632)*s,y-.203,l+.035,van?.157:.498,van?.642:.12)
     }
   }
-  const wheels=truck?[-6.94,-3.58,4.24,6.6]:race?[-1.74,1.806]:[-1.406,1.408]
+  const wheels=truck?[-6.94,-3.58,4.24,6.6]:race?[-1.74,1.806]:pickup||bus?[-1.536,1.536]:hatch||coupe||mini?[-1.314,1.301]:[-1.406,1.408]
   // Squared-off inner contact patch is hidden behind the sill at this range.
   for(const z of wheels){
-    const r=truck?.505:suv?.393:.347
-    mesh.box(0x11151c,0,r*.874,z,truck?2.46:race?2:1.873,r*1.748,r*1.735)
+    const r=truck?.505:suv||pickup||offroad?.397:.347
+    mesh.box(0x11151c,0,r*.874,z,truck?2.46:race?2:mini?1.76:1.873,r*1.748,r*1.735)
   }
   const geo=mesh.finish()
   const colors=geo.attributes.color
@@ -1100,7 +1148,7 @@ function proxyBody(style) {
   const rgb=new THREE.Color()
   for(let i=0;i<colors.count;i++){
     const c=rgb.fromBufferAttribute(colors,i).getHex()
-    if(c===paintTag)treatment[i]=1
+    if(c===paintTag||(rgb.r>0&&rgb.r===rgb.b&&rgb.g===0))treatment[i]=1
     else if(c===head||c===tail)treatment[i]=2
   }
   geo.setAttribute('treatment',new THREE.BufferAttribute(treatment,1))
@@ -1108,62 +1156,20 @@ function proxyBody(style) {
 }
 
 export function distantTraffic(scene) {
-  const batches=new Map()
-  const material=new THREE.MeshLambertMaterial({vertexColors:true})
-  material.onBeforeCompile=shader=>{
-    shader.vertexShader='attribute float treatment; varying float lit;\n'+shader.vertexShader.replace(
-      '#include <color_vertex>',`
-        #include <color_vertex>
-        vColor.rgb=treatment==1. ? instanceColor : color;
-        lit=step(1.5,treatment);
-      `)
-    shader.fragmentShader='varying float lit;\n'+shader.fragmentShader.replace(
-      '#include <color_fragment>',`
-        #include <color_fragment>
-        totalEmissiveRadiance+=diffuseColor.rgb*lit;
-      `)
-  }
-  function place(group,z,compact){
-    const {detail,lights,tint}=group.userData
-    const limit=(compact?69:108)*(group.name==='truck'?1.32:1)
-    const distant=z>limit
-    detail.visible=lights.visible=!distant
-    if(!distant)return
-    let mesh=batches.get(group.name)
-    if(!mesh){
-      mesh=new THREE.InstancedMesh(proxyBody(group.name),material,96)
-      mesh.name='fleet:'+group.name
-      mesh.frustumCulled=false
-      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
-      mesh.count=0
-      batches.set(group.name,mesh)
-      scene.add(mesh)
-    }
-    if(mesh.count>=mesh.instanceMatrix.count){
-      detail.visible=lights.visible=true
-      return
-    }
-    group.updateMatrix()
-    mesh.setMatrixAt(mesh.count,group.matrix)
-    mesh.setColorAt(mesh.count++,tint)
-  }
-  return {
-    reset(){for(const mesh of batches.values())mesh.count=0},
-    place,
-    flush(){
-      for(const mesh of batches.values()){
-        mesh.visible=mesh.count>0
-        if(!mesh.visible)continue
-        mesh.instanceMatrix.needsUpdate=mesh.instanceColor.needsUpdate=true
-      }
-    },
-  }
+  return createHorizonBatch(scene,proxyBody)
 }
 
 function geometryFor(style, compact) {
   const key=style+(compact?'-compact':'')
   if(!shapes.has(key))shapes.set(key,buildModel(style,compact))
   return shapes.get(key)
+}
+
+// Build one cached body during an idle slice of the intro or menu. The
+// on-demand path remains available to browsers without idle callbacks.
+export function warmVehicle(style,compact){
+  geometryFor(style,compact)
+  distantBody(style)
 }
 
 export function selectTrafficDetail(group,compact){
@@ -1177,7 +1183,7 @@ export function selectTrafficDetail(group,compact){
   close.children[2].geometry=model.shiny
   lights.geometry=model.lights
   blinker.geometry=model.indicator
-  const truck=group.name==='truck'
+  const truck=freightStyles.includes(group.name)
   detail.levels[1].distance=compact?(truck?34:22):(truck?54:39)
   data.compact=compact
 }
@@ -1186,12 +1192,6 @@ export function createTrafficVehicle(kind, colorHexNumber=0x798795, id, compact=
   const oldStyle=colorHexNumber%3===0?'wagon':'car'
   const style=kind==='car'?carStyles[id%carStyles.length]??oldStyle:kind
   const model=geometryFor(style,compact)
-  if(!paints.has(colorHexNumber)){
-    paints.set(colorHexNumber,new THREE.MeshStandardMaterial({
-      color:colorHexNumber,vertexColors:true,metalness:.396,roughness:.201,
-      envMapIntensity:.91,side:THREE.DoubleSide,
-    }))
-  }
   const group=new THREE.Group()
   group.name=style
   const blinker=new THREE.Mesh(model.indicator,flash)
@@ -1200,11 +1200,11 @@ export function createTrafficVehicle(kind, colorHexNumber=0x798795, id, compact=
   const detail=new THREE.LOD()
   const close=new THREE.Group()
   close.add(
-    new THREE.Mesh(model.paint,paints.get(colorHexNumber)),
+    new THREE.Mesh(model.paint,finishFor(colorHexNumber)),
     new THREE.Mesh(model.matte,trim),
     new THREE.Mesh(model.shiny,glass),
   )
-  const distant=new THREE.Mesh(distantBody(style,colorHexNumber),distanceFinish)
+  const distant=new THREE.Mesh(distantBody(style),finishFor(colorHexNumber,true))
   detail.addLevel(close,0)
   detail.addLevel(distant,34,.11)
   distant.visible=false
@@ -1213,6 +1213,13 @@ export function createTrafficVehicle(kind, colorHexNumber=0x798795, id, compact=
   Object.assign(group.userData,{lights,detail,blinker,tint:new THREE.Color(colorHexNumber)})
   selectTrafficDetail(group,compact)
   return group
+}
+
+export function repaintVehicle(group,color){
+  const {detail,tint}=group.userData
+  tint.setHex(color)
+  detail.levels[0].object.children[0].material=finishFor(color)
+  detail.levels[1].object.material=finishFor(color,true)
 }
 
 export function signalVehicle(group, blinkBool, direction = 1) {

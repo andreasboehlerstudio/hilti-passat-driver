@@ -1,4 +1,5 @@
 import { chromium } from 'playwright'
+import {catalog} from '../src/vehicle-catalog.js'
 import assert from 'node:assert/strict'
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--enable-unsafe-swiftshader']})
 try{
@@ -31,11 +32,14 @@ try{
     const picker=page.getByRole('combobox')
     const rect=await picker.boundingBox()
     assert.ok(rect.x>=0&&rect.y>=0&&rect.x+rect.width<=width&&rect.y+rect.height<=height)
-    for(const vehicle of ['car','wagon','suv','van','sport','formula','truck']){
+    assert.equal(await picker.locator('option').count(),Object.keys(catalog).length+1)
+    for(const vehicle of Object.keys(catalog)){
+
       await picker.selectOption(vehicle)
       assert.equal(new URL(page.url()).searchParams.get('fahrzeug'),vehicle)
       assert.equal(await picker.inputValue(),vehicle)
     }
+    await picker.selectOption('truck')
     await page.screenshot({path:'qa/studio-truck-'+name+'.png'})
     await page.reload()
     await page.waitForSelector('p[hidden]',{state:'attached',timeout:17000})

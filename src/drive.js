@@ -7,7 +7,9 @@ import { adaptiveResolution } from './resolution.js'
 import { chaseCamera, steeringAngle } from './chase.js'
 import {makeLens} from './optics.js'
 import { createPassat, updatePassat } from './passat.js'
-import { createTrafficVehicle, signalVehicle, trafficReflections, selectTrafficDetail, distantTraffic } from './traffic.js'
+import {catalog} from './vehicle-catalog.js'
+import {fleetSequence} from './fleet-sequence.js'
+import { createTrafficVehicle, repaintVehicle, warmVehicle, signalVehicle, trafficReflections, selectTrafficDetail, distantTraffic } from './traffic.js'
 import { buildRoad, alignment } from './road.js'
 import { landscape } from './landscape.js'
 
@@ -126,67 +128,91 @@ export function shadowMaker(scene){
   }
 }
 
-const paint = [0x414c5b,0xb7bdc1,0x26334a,0xeee9da,0x252326,0x476474,0x706459,0x852224,0x9799a0]
-const exotic = [0xff990d,0xc41b13,0x227ab4,0xe5d61c]
-
-const freight=[0x235783,0x972d2b,0xd4d8da,0x156469,0x343e51,0xd7d8d4,0x3b5064]
 function vehicles(scene, addShadow,profile) {
   const distant=distantTraffic(scene)
   // Traffic is repeated many times per frame. In Auto use the light
   // meshes on phones without reducing the player car or canvas resolution.
   const lightweight=()=>profile.compact||(profile.handheld&&profile.mode==='auto')
-  function detail(obj,z){
+  const available=new Map(), visible=new Map()
+  const oncoming=Array(16).fill(null)
+  let current,forward,opposite
+  if(typeof requestIdleCallback==='function'){
+    const queue=Object.keys(catalog)
+    function prepare(deadline){
+      if(current)return
+      if(deadline.timeRemaining()>5)warmVehicle(queue.shift(),lightweight())
+      if(queue.length)requestIdleCallback(prepare)
+    }
+    requestIdleCallback(prepare)
+  }
+  function take({style,color},width,length){
+    // Repaint an idle vehicle in place. A new combination of paint and
+    // body style never requires another geometry or another shadow.
+    if(!available.has(style))available.set(style,[])
+    let model=available.get(style).pop()
+    if(model){
+      repaintVehicle(model,color)
+    }else{
+      model=createTrafficVehicle(style,color,0,lightweight())
+      model.userData.key=style
+      addShadow(model,width,length)
+      scene.add(model)
+    }
+    model.visible=true
+    return model
+  }
+  function release(model){
+    signalVehicle(model,false)
+    model.visible=false
+    available.get(model.name).push(model)
+  }
+  function place(frame,obj,x,z,turn){
+    obj.position.set(frame.x(z)+x,frame.y(z),-z)
+    obj.rotation.y=turn
     const compact=lightweight()
     selectTrafficDetail(obj,compact)
     distant.place(obj,z,compact)
   }
-  const available=new Map()
-  const visible=new Map()
-  const oncoming=[]
-  function make(kind,color,width,length,id){
-    const model=createTrafficVehicle(kind,color,id,lightweight())
-    addShadow(model,width,length)
-    scene.add(model)
-    return model
-  }
-  for(let i=0;i<16;i++){
-    const truck=i%6===5
-    oncoming.push(make(truck?'truck':'car',truck?freight[i%freight.length]:paint[i%paint.length],truck?2.55:1.86,truck?16.4:4.6,i))
-  }
   return (frame,run)=>{
     distant.reset()
+    if(current!==run){
+      for(const obj of visible.values())release(obj)
+      visible.clear()
+      for(const obj of oncoming)if(obj)release(obj)
+      oncoming.fill(null)
+      current=run
+      forward=fleetSequence(run.rng)
+      opposite=fleetSequence(run.rng^0x3c6ef372)
+    }
     for(const [id,obj] of visible){
       if(run.cars.some(c=>c.id===id && c.z> -13 && c.z<412))continue
-      obj.visible=false
-      available.get(obj.userData.key).push(obj)
+      release(obj)
       visible.delete(id)
     }
     for(const car of run.cars){
       if(car.z<= -13 || car.z>=412)continue
       let obj=visible.get(car.id)
       if(!obj){
-        const palette=['sport','formula'].includes(car.kind)?exotic:paint
-        const color=car.kind==='truck'?freight[(car.id-1)%freight.length]:palette[(car.id-1)%palette.length]
-        const key=car.kind+color+':'+(car.kind==='car'?car.id%4:0)
-        if(!available.has(key))available.set(key,[])
-        obj=available.get(key).pop() || make(car.kind,color,car.width,car.length,car.id)
-        obj.userData.key=key
-        obj.visible=true
+        obj=take(forward(car.kind),car.width,car.length)
         visible.set(car.id,obj)
       }
-      obj.position.set(car.x+frame.x(car.z),frame.y(car.z),-car.z)
       const turning=car.blink ? .095*car.direction*Math.sin(Math.PI*Math.abs(car.x/3.75-car.lane)) : 0
-      obj.rotation.y=-frame.yaw(car.z)-turning
-      detail(obj,car.z)
+      place(frame,obj,car.x,car.z,-frame.yaw(car.z)-turning)
       signalVehicle(obj,car.blink&&car.merge%32<19,car.direction)
     }
-    for(const [i,obj] of oncoming.entries()){
+    // A slot wraps only behind the camera. Give it a new model before it
+    // comes over the horizon instead of recycling the same 16 vehicles.
+    for(let i=0;i<oncoming.length;i++){
       const z= (504 + 31.5*i+28-(run.distance+run.tick*.52)%504)%504-13
-      const x=i%6===5?-14:i%3===0?-6.5:-10.25
-      obj.position.set(frame.x(z)+x,frame.y(z),-z)
-      obj.rotation.y=Math.PI-frame.yaw(z)
-      obj.visible=z<330
-      if(obj.visible)detail(obj,z)
+      if(z>=330){
+        if(oncoming[i])release(oncoming[i])
+        oncoming[i]=null
+        continue
+      }
+      const truck=i%6===5
+      const obj=oncoming[i]??=take(opposite(truck?'truck':'car'),truck?2.55:1.86,truck?16.4:4.6)
+      const x=truck?-14:i%3===0?-6.5:-10.25
+      place(frame,obj,x,z,Math.PI-frame.yaw(z))
     }
     distant.flush()
   }

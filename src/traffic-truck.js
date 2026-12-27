@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { cabTrim, cargoBody } from './traffic-trailers.js'
 
 const black=0x0b1014, rubber=0x23282c, graphite=0x394147, steel=0x6a737c
 const alloy=0xb3bdc6, pearl=0xe6e8e7, white=0xffffff, glass=0x122637
@@ -200,6 +201,7 @@ function tractor(parts,{plate,headlightGlow}){
       for(let j=0;j<4;j++)flank(matte,rubber,-6.038,1.363+j*.102,.252,.047,.015)
     }
   }
+  cabTrim(parts,nose)
   plate(parts,.711,-8.204)
 }
 
@@ -252,14 +254,11 @@ function chassis(parts,wheelPair){
   }
 }
 
-function trailer(parts,{plate,rearSignal}){
+function nordBox(parts){
   const {compact,matte,shiny,lights}=parts
   matte.box(pearl,0,2.525,1.329,2.47,2.754,13.49)
   matte.box(alloy,0,3.916,1.339,2.548,.067,13.568)
   matte.box(graphite,0,2.517,8.073,2.529,2.762,.049)
-  matte.box(rubber,0,.833,7.971,2.445,.332,.192)
-  matte.box(alloy,0,.412,8.014,2.422,.144,.139)
-  shiny.box(steel,0,.363,8.087,2.41,.03,.017)
   const rear=(batch,c,x,y,z,w,h)=>batch.quad(c,[x-w/2,y-h/2,z],[x+w/2,y-h/2,z],
     [x+w/2,y+h/2,z],[x-w/2,y+h/2,z])
   for(const side of sides){
@@ -331,6 +330,19 @@ function trailer(parts,{plate,rearSignal}){
         }
       }
     }
+    rear(lights,red,side*1.164,3.902,8.131,.114,.048)
+  }
+  livery(matte,(a,b)=>[(a-3.92)*.355+Math.sign(a-3.92)*.143,2.785+b*.355,8.138],true)
+}
+
+function safetyFrame(parts,{plate,rearSignal}){
+  const {compact,matte,shiny,lights}=parts
+  matte.box(rubber,0,.833,7.971,2.445,.332,.192)
+  matte.box(alloy,0,.412,8.014,2.422,.144,.139)
+  shiny.box(steel,0,.363,8.087,2.41,.03,.017)
+  const rear=(batch,c,x,y,z,w,h)=>batch.quad(c,[x-w/2,y-h/2,z],[x+w/2,y-h/2,z],
+    [x+w/2,y+h/2,z],[x-w/2,y+h/2,z])
+  for(const side of sides){
     for(const y of [.367,.469])rear(shiny,steel,side*1.117,y,8.091,.074,.014)
     if(!compact){
       for(const x of [.772,.82]){
@@ -355,33 +367,33 @@ function trailer(parts,{plate,rearSignal}){
     }
     rear(lights,0xfff0cc,side*.693,.816,8.158,.048,.095)
     rear(lights,red,side*.939,.893,8.157,.495,.019)
-    rear(lights,red,side*1.164,3.902,8.131,.114,.048)
     const x=side*.47
     for(const [r,z,c] of [[.119,8.113,alloy],[.108,8.117,0xca111f],[.081,8.121,0xec2223]]){
       matte.quad(c,[x-r,.837+r*.65,z],[x,.837-r,z],[x+r,.837+r*.65,z],[x,.837+r*.675,z])
     }
   }
-  livery(matte,(a,b)=>[(a-3.92)*.355+Math.sign(a-3.92)*.143,2.785+b*.355,8.138],true)
-  // Central running speed decals, with real circular outlines and digits.
-  for(const [index,bars] of [0x7f,0x6f].entries()){
-    const x=-.717+index*.255,y=2.16,n=compact?12:24
-    matte.add(new THREE.CircleGeometry(.107,n).translate(x,y,8.132),0xb41720)
-    matte.add(new THREE.CircleGeometry(.087,n).translate(x,y,8.136),0xfafaf5)
-    for(const dir of [-1,1]){
-      const mask=dir<0?bars:0x3f
-      for(let i=0;i<7;i++)if(mask&(1<<i)){
-        const dx=[0,1,1,0,-1,-1,0][i],dy=[2,1,-1,-2,-1,1,0][i]
-        rear(matte,black,x+dir*.031+.021*dx,y+.022*dy,8.14,dx?.012:.049,dx?.046:.012)
+  if(parts.variant!==1&&parts.variant!==5){
+    // Central running speed decals, with real circular outlines and digits.
+    for(const [index,bars] of [0x7f,0x6f].entries()){
+      const x=-.717+index*.255,y=2.16,n=compact?12:24
+      matte.add(new THREE.CircleGeometry(.107,n).translate(x,y,8.132),0xb41720)
+      matte.add(new THREE.CircleGeometry(.087,n).translate(x,y,8.136),0xfafaf5)
+      for(const dir of [-1,1]){
+        const mask=dir<0?bars:0x3f
+        for(let i=0;i<7;i++)if(mask&(1<<i)){
+          const dx=[0,1,1,0,-1,-1,0][i],dy=[2,1,-1,-2,-1,1,0][i]
+          rear(matte,black,x+dir*.031+.021*dx,y+.022*dy,8.14,dx?.012:.049,dx?.046:.012)
+        }
       }
     }
+    // Motorway carrier data plate.
+    rear(matte,navy,.598,2.16,8.132,.393,.197)
+    rear(matte,pearl,.598,2.16,8.135,.362,.165)
+    for(let i=0;i<5;i++){
+      rear(matte,graphite,.577,2.111+i*.022,8.138,.284,.009)
+    }
+    rear(matte,ice,.598,2.219,8.138,.328,.016)
   }
-  // Motorway carrier data plate.
-  rear(matte,navy,.598,2.16,8.132,.393,.197)
-  rear(matte,pearl,.598,2.16,8.135,.362,.165)
-  for(let i=0;i<5;i++){
-    rear(matte,graphite,.577,2.111+i*.022,8.138,.284,.009)
-  }
-  rear(matte,ice,.598,2.219,8.138,.328,.016)
   plate(parts,.816,8.108)
   rearSignal(parts,.989,.819,8.183)
 }
@@ -389,5 +401,11 @@ function trailer(parts,{plate,rearSignal}){
 export function semi(parts,tools){
   tractor(parts,tools)
   chassis(parts,tools.wheelPair)
-  trailer(parts,tools)
+  if(parts.variant)cargoBody(parts,parts.variant,livery)
+  else nordBox(parts)
+  safetyFrame(parts,tools)
+}
+
+export function trailerFar(body,variant=0,tiny=false){
+  cargoBody({matte:body,shiny:body,compact:true},variant,livery,true,tiny)
 }

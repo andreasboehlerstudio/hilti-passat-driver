@@ -2,6 +2,7 @@ import {chromium} from 'playwright'
 import {writeFile} from 'node:fs/promises'
 import {execFileSync} from 'node:child_process'
 import assert from 'node:assert/strict'
+const sweep=process.argv.includes('--fleet')
 const prior=process.argv.includes('--before')
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--enable-unsafe-swiftshader']})
 try{
@@ -12,11 +13,13 @@ try{
   await page.route('**/@vite/client*',r=>r.fulfill({contentType:'text/javascript',body:''}))
   // Compare identical routes under Vite with the previous release checked
   // out only in memory. All unrelated code stays on the current revision.
-  const baseline=name=>execFileSync('git',['show','d681694:src/'+name+'.js'],{encoding:'utf8'})
+  const baseline=name=>execFileSync('git',['show','be1e8dd:src/'+name+'.js'],{encoding:'utf8'})
   const drive=await (await page.request.get('http://127.0.0.1:5187/src/drive.js')).text()
   const three=drive.match(/import \* as T from ['"]([^'"]+)['"]/)[1]
   const before=name=>baseline(name).replace("from 'three'", "from '"+three+"'")
-  if(prior)await page.route('**/src/traffic.js*',r=>r.fulfill({contentType:'text/javascript',body:before('traffic')}))
+  if(prior)for(const name of ['traffic','traffic-truck','traffic-cars','traffic-utility']){
+    await page.route('**/src/'+name+'.js*',r=>r.fulfill({contentType:'text/javascript',body:before(name)}))
+  }
   // Instrument only the local test runner. Render a real game frame, then
   // repeat the traffic pass alone with the exact same camera and geometry.
   await page.route(/\/drive\.js(\?.*)?$/,async r=>{
@@ -30,11 +33,12 @@ try{
     import {createRun} from '/src/sim.js'
     const canvas=document.querySelector('#world')
     const draw=await createDrive(canvas,'eco')
-    const run=createRun(17)
-    run.speed=248
+    let run
     draw.setWeather('clear')
-    window.measure=({i,profile})=>{
+    window.measure=({i,profile,seed})=>{
       draw.setQuality(profile)
+      if(i===0)run=createRun(seed)
+      run.speed=248
       run.tick=800+i*21
       run.distance=459+i*21
       run.cars=[]
@@ -54,16 +58,17 @@ try{
   `}))
   await page.goto('http://127.0.0.1:5187/')
   await page.waitForFunction(()=>window.measure!==undefined,null,{timeout:20000}).catch(err=>{throw Error(errors.join('\n')||err.message)})
-  for(const profile of ['eco','auto','ultra','eco']){
+  for(const profile of sweep?['auto']:['eco','auto','ultra','eco']){
     const frames=[]
-    for(let i=0;i<12;i++){
-      const {image,...stats}=await page.evaluate(d=>window.measure(d),{i,profile})
+    const seeds=sweep?[17,74,128,265,684,887,1025,2003]:[17]
+    for(const seed of seeds)for(let i=0;i<12;i++){
+      const {image,...stats}=await page.evaluate(d=>window.measure(d),{i,profile,seed})
       if(errors.length)throw Error(errors.join('\n').slice(-1550))
-      if(image)await writeFile('qa/'+(prior?'old-':'new-')+profile+'-cars-'+i+'.png',Buffer.from(image.split(',')[1],'base64'))
+      if(image)await writeFile('qa/'+(prior?'single-':'varied-')+profile+'-cars-'+i+(sweep?'-'+seed:'')+'.png',Buffer.from(image.split(',')[1],'base64'))
       frames.push(stats)
     }
     const average=k=>Math.round(frames.reduce((s,f)=>s+f[k],0)/frames.length)
-    console.log(prior?'old':'new',profile,'mean triangles',average('triangles'),'peak',Math.max(...frames.map(f=>f.triangles)),'mean calls',average('calls'))
+    console.log(prior?'old':'new',profile,frames.length,'frames, mean triangles',average('triangles'),'peak',Math.max(...frames.map(f=>f.triangles)),'mean calls',average('calls'))
     assert.ok(average('triangles')>1000&&average('calls')>0)
   }
 }finally{await browser.close()}
