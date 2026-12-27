@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { createTrafficVehicle } from './traffic.js'
+import { b9Tier,loadB9 } from './b9.js'
 import { createPassat } from './passat.js'
 import { fleetLogo } from './fleet-logo.js'
 import { studioLight } from './studio-light.js'
@@ -27,9 +28,9 @@ const angles={
 
 async function start(){
   const profile=graphicsProfile()
-  const response=await fetch('./hilti.svg')
+  const [response,body]=await Promise.all([fetch('./hilti.svg'),loadB9(b9Tier(profile))])
   if(!response.ok)throw Error('Logo unavailable')
-  const passat=createPassat(fleetLogo(await response.text()),null,null,profile.compact)
+  const passat=createPassat(fleetLogo(await response.text()),null,null,profile.compact||profile.handheld,body)
   const scene=new T.Scene()
   const garage=new Map([['passat',passat]])
   let car,truck=false,lengthScale=1

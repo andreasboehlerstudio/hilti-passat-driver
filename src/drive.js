@@ -6,6 +6,7 @@ import { graphicsProfile } from './device.js'
 import { adaptiveResolution } from './resolution.js'
 import { chaseCamera, steeringAngle } from './chase.js'
 import {makeLens} from './optics.js'
+import { b9Tier,loadB9 } from './b9.js'
 import { createPassat, updatePassat } from './passat.js'
 import {catalog} from './vehicle-catalog.js'
 import {fleetSequence} from './fleet-sequence.js'
@@ -256,7 +257,9 @@ export async function createDrive(canvas,mode='auto') {
   const lens=makeLens(renderer,profile)
   const camera=new T.PerspectiveCamera(43,1,.12,1060)
   const scene=new T.Scene()
-  const {valley,trees,logo,environment,gravel,wood,grove}=await loadImages()
+  const [{valley,trees,logo,environment,gravel,wood,grove},body]=await Promise.all([
+    loadImages(),loadB9(b9Tier(profile)),
+  ])
   scene.environment=environment
   scene.environmentIntensity=.78
   scene.fog=new T.FogExp2(0xab9c89,.00283)
@@ -275,18 +278,28 @@ export async function createDrive(canvas,mode='auto') {
   let climate='auto'
   let player
   const models=new Map()
-  function switchCar(){
-    if(player)player.visible=false
-    player=models.get(profile.compact)
-    if(!player){
-      player=createPassat(logo,trees,valley,profile.compact)
-      addShadow(player,1.86,4.92)
-      models.set(profile.compact,player)
-      scene.add(player)
+  const pending=new Map()
+  function switchCar(panels){
+    const tier=b9Tier(profile)
+    if(!models.has(tier)){
+      if(panels===undefined){
+        // Keep driving with the current car while the new LOD downloads.
+        if(!pending.has(tier))pending.set(tier,loadB9(tier).then(data=>{
+          pending.delete(tier)
+          if(tier===b9Tier(profile))switchCar(data)
+        }))
+        return
+      }
+      const car=createPassat(logo,trees,valley,profile.compact||profile.handheld,panels)
+      addShadow(car,1.86,4.92)
+      models.set(tier,car)
+      scene.add(car)
     }
+    if(player)player.visible=false
+    player=models.get(tier)
     player.visible=true
   }
-  switchCar()
+  switchCar(body)
   const road=buildRoad(scene,gravel,wood)
   const scenery=landscape(scene,valley,trees,grove,profile)
   const props=createRouteProps(scene,profile)

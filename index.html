@@ -46,7 +46,10 @@
     <button class="icon" id="pauseGame" aria-label="Pause"><svg><use href="#pause"/></svg></button>
   </div>
   <main id="menu">
-    <img class="studio" src="./studio.svg" alt="Andreas Boehler Studio">
+    <button class="studio" id="studioInfo" aria-label="Über das Spiel und Andreas Boehler Studio" aria-haspopup="dialog" title="Über das Spiel">
+      <img src="./studio.svg" alt="Andreas Boehler Studio">
+      <span aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 11v6M12 7v.35"/></svg><b>Über das Spiel</b></span>
+    </button>
     <div class="menu-main">
       <h1><img src="./hilti.svg" alt="HILTI"><span>Passat</span><span>Driver<i></i></span></h1>
       <button class="primary" id="start" aria-haspopup="dialog"><span><small id="challengePrompt" hidden></small><span id="startCaption">Fahrt starten</span></span><svg><use href="#go"/></svg></button>
@@ -121,6 +124,23 @@
           <button id="resetMaps">Alle Strecken anzeigen</button>
         </div>
       </div>
+      <div id="about" hidden>
+        <div class="studio-head">
+          <img src="./studio.svg" alt="Andreas Boehler Studio">
+          <span>Freiburg / Basel</span>
+        </div>
+        <p>Mit 16 brachte sich <b>Andreas Boehler</b> Fotografie und Design bei. Heute arbeitet er als Regisseur, Fotograf und Kameramann. Zu seinen Projekten gehören der Tourtrailer für DJ BoBo und der TV-Spot für die Achterbahn Voltron Nevera im Europa-Park.</p>
+        <p>In <b>HILTI Passat Driver</b> sitzt du selbst hinterm Steuer. Der nächste Kundentermin war vor fünf Minuten.</p>
+        <div class="studio-links">
+          <a href="https://andreasboehler.com/" target="_blank" rel="noopener">andreasboehler.com <svg aria-hidden="true"><use href="#go"/></svg></a>
+          <a href="https://andreasboehler.com/about.html" target="_blank" rel="noopener">Mehr über Andreas <svg aria-hidden="true"><use href="#go"/></svg></a>
+        </div>
+        <section aria-labelledby="modelHeading">
+          <h3 id="modelHeading"><a href="./modell.html?ansicht=seite">Passat in 3D ansehen <svg aria-hidden="true"><use href="#go"/></svg></a></h3>
+          <p>Das Originalmodell <a href="https://sketchfab.com/3d-models/volkswagen-passat-mk9-b9-2023-b3af4f6996cb474ba82260a0dbdf7043" target="_blank" rel="noopener">Volkswagen Passat MK9 (B9) 2023</a> von <a href="https://sketchfab.com/szymonpasterczyk" target="_blank" rel="noopener">Merc_TV</a> steht auf Sketchfab unter <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="license noopener">CC BY 4.0</a>.</p>
+          <p>Für das Spiel hat das Studio die Geometrie vereinfacht, neue Materialien und die HILTI-Beschriftung aufgebracht sowie Räder und Beleuchtung animiert.</p>
+        </section>
+      </div>
       <div id="help" hidden>
         <p><b>Punkte gibt’s nur links</b> ab 180 km/h. Nach zwei Sekunden unter 180 verlierst du auf jeder Spur 600 Punkte pro Sekunde.</p>
         <p>Leuchtet das Fernlichtsymbol blau, reagiert auf die <b>Lichthupe</b> nur das nächste Fahrzeug auf deiner Spur. Es weicht meist nach rechts aus. Achte auf seinen Blinker und bremse, wenn die Lücke fehlt.</p>
@@ -147,6 +167,7 @@
         <p>Mit der <b>Sprechblase</b> schaltest du die Beifahrersprüche separat ein oder aus. Der Lautsprecher regelt den gesamten Spielton.</p>
         <p>Der Passat beschleunigt von selbst. Mit jedem freigeblinkten Überholmanöver auf der linken Spur steigt dein Multiplikator bis ×8. Eine Kollision beendet die Fahrt.</p><p>Wähle nach „Fahrt starten“ dein erstes Ziel. Die Europatour läuft danach automatisch weiter. Die Etappen sind verkürzt. Die Schilder zeigen Kartenkilometer, dein Ergebnis zählt die gefahrene Strecke. Unter Grafik kannst du das Wetter auswählen.</p>
         <a class="fleet-link" href="./modell.html">Alle Fahrzeuge in 3D ansehen <svg aria-hidden="true"><use href="#go"/></svg></a>
+        <a class="model-credit" href="./modellnachweis.html" target="_blank" rel="noopener" title="Modellquelle, Bearbeitung und Lizenz">Passat-Modell von Merc_TV · CC BY 4.0</a>
       </div>
       <div id="quality" hidden>
         <button data-quality="auto"><b>Automatisch</b><span>Die Auflösung passt sich beim Fahren an.</span></button>

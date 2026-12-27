@@ -26,6 +26,7 @@ try{
   await page.route('**/src/main.js*',r=>r.fulfill({contentType:'text/javascript',body:`
     import * as T from '${three}'
     import {createPassat} from '${model}'
+    import {loadB9} from '/src/b9.js'
     import {studioLight} from '/src/studio-light.js'
     import {loadImages} from '/src/drive.js'
     const {logo}=await loadImages()
@@ -33,7 +34,9 @@ try{
     const renderer=new T.WebGLRenderer({canvas,antialias:true,preserveDrawingBuffer:true})
     renderer.setSize(1600,900)
     const scene=new T.Scene()
-    const car=createPassat(logo,null,null,${opts.includes('--compact')})
+    const panels=${opts.includes('--snapshot')}?null:await loadB9('${opts.includes('--compact')?'eco':opts.includes('--auto')?'auto':'ultra'}')
+    if(!panels&&!${opts.includes('--snapshot')})throw Error('B9 failed to load')
+    const car=createPassat(logo,null,null,${opts.includes('--compact')||opts.includes('--auto')},panels)
     scene.add(car)
     const {shadows,sky}=studioLight(renderer,scene,car)
     for(const mesh of car.children){
@@ -69,7 +72,7 @@ try{
   `}))
   await page.goto(base)
   await page.waitForFunction(()=>window.preview!==undefined,null,{timeout:15000}).catch(err=>{throw Error(errors.join('\n')||err.message)})
-  console.log(opts.includes('--compact')?'Compact':'Desktop',await page.evaluate(()=>window.carStats))
+  console.log(opts.includes('--compact')?'Compact':opts.includes('--auto')?'Mobile':'Desktop',await page.evaluate(()=>window.carStats))
   await mkdir('qa',{recursive:true})
   const angles={hero:[6,1.78,-6.6,19.1,84],side:[10,1.11,0,19.4],front:[0,1.22,-7.3,19.6],rear:[6.3,1.91,6.6,19.2,-79],floor:[6.4,-3.6,-5,26]}
   for(const [name,view] of Object.entries(angles)){

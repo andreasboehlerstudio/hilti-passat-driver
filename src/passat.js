@@ -257,9 +257,8 @@ function nose(x,y,offset=0){
   return [x,y, -depth + arch - offset]
 }
 
-function bodywork(add, mat, compact) {
-  const {paint,trim,chrome,black}=mat
-  const doorInfo = new THREE.MeshBasicMaterial({
+function doorLettering(){
+  return new THREE.MeshBasicMaterial({
     map: texture(512, 132, ctx => {
       ctx.fillStyle = '#fff'
       ctx.font = 'bold 64px Arial'
@@ -269,6 +268,11 @@ function bodywork(add, mat, compact) {
     }),
     color: 0xe7e7e7, alphaTest: .35, toneMapped: false,
   })
+}
+
+function bodywork(add, mat, compact) {
+  const {paint,trim,chrome,black}=mat
+  const doorInfo = doorLettering()
   add(paint, surface(compact?30:48, sections.length-1, (u,v,i,j)=>{
     const [y,w]=sections[j]
     return tail(sin((u-.5)*PI)*w,y)
@@ -1016,7 +1020,7 @@ function trimCollapsedFaces(geometry){
 
 // Ambient shadow is baked into the paint vertices. This keeps the pressed
 // edges legible on compact hardware without a second material or AO pass.
-function finishPaint(geometry){
+function finishPaint(geometry,keepNormals){
   const p=geometry.attributes.position
   const tint=new Uint8Array(p.count*3)
   for(let i=0;i<p.count;i++){
@@ -1031,10 +1035,125 @@ function finishPaint(geometry){
     tint.fill(Math.min(255,Math.round(paint*255)),i*3,i*3+3)
   }
   geometry.setAttribute('color',new THREE.BufferAttribute(tint,3,true))
-  geometry.computeVertexNormals()
+  if(!keepNormals)geometry.computeVertexNormals()
 }
 
-export function createPassat(logoTexture, trees, valley, compact = Math.min(globalThis.innerWidth, globalThis.innerHeight) < 560) {
+// The licensed body is already in wheel space. Glass is shaded opaque with
+// a baked cabin so the hidden interior does not require another render pass.
+function dressB9(add,mat,panels){
+  for(const [name,geo] of panels)add(mat[name],geo)
+  mat.windshield.side=mat.backlight.side=THREE.DoubleSide
+  mat.windshield.roughness=.262
+  mat.backlight.roughness=.225
+  mat.doorGlass.roughness=.19
+  mat.windshield.envMapIntensity=.14
+  mat.backlight.envMapIntensity=.11
+  mat.doorGlass.envMapIntensity=.19
+  const mark=map=>new THREE.MeshBasicMaterial({map,alphaTest:.34,toneMapped:false})
+  const badge=mark(badgeArtwork()),plate=mark(plateArtwork()),contact=doorLettering()
+  const {black,trim}=mat
+  // Follow the measured curvature rather than using floating labels.
+  for(const side of [-1,1]){
+    const panel=(m,centre,w,h)=>add(m,surface(10,4,(u,v)=>{
+      const y=.645+(v-.5)*h,z=centre+side*(.5-u)*w
+      const x=.916-.012*(z+.28)**2+.043*(y-.7)-.16*(y-.665)**2
+      return [side*x,y,z]
+    }))
+    panel(mat.logo,-.42,.854,.144)
+    panel(contact,.547,.508,.129)
+    // Each row samples the outside of the original door cuts at one
+    // height. Narrow ribbons stay legible in the oblique menu shot.
+    const shuts=[
+      [.36,.888,-1,.886,.09,.879,.768],
+      [.39,.896,-1.013,.896,.086,.886,.813],
+      [.42,.897,-1.017,.907,.082,.892,.839],
+      [.48,.898,-1.022,.9,.091,.899,.888],
+      [.51,.899,-1.025,.899,.095,.9,.911],
+      [.63,.903,-1.031,.906,.091,.904,.998],
+      [.72,.905,-1.032,.911,.091,.909,1.064],
+      [.78,.899,-1.03,.908,.095,.906,1.106],
+      [.84,.886,-1.027,.9,.106,.897,1.149],
+      [.87,.887,-1.023,.893,.113,.89,1.169],
+      [.9,.876,-1.017,.888,.119,.88,1.19],
+      [.93,.863,-1.009,.878,.128,.873,1.207],
+      [.96,.848,-1,.863,.136,.869,1.222],
+      [.99,.82,-.986,.845,.146,.851,1.235],
+      [1.02,.785,-.92,.82,.155,.828,1.24],
+    ]
+    for(const k of [1,3,5])add(black,surface(1,shuts.length-1,(u,v,i,j)=>{
+      const row=shuts[j]
+      return [side*(row[k]+.0028),row[0],row[k+1]+.0058*(u-.5)]
+    }))
+    // Black glazing bar between the rear door and the fixed quarter.
+    add(black,surface(1,10,(u,v)=>{
+      const y=1.078+.285*v,x=.759-.112*v-.033*v*v
+      return [side*(x-.001*u),y,1.205-.108*v+.018*u]
+    }))
+    for(const z of wheels){
+      add(trim,surface(20,1,(u,v)=>{
+        const a=u*PI
+        return [side*(.531+.353*v),.341+.405*sin(a),z+.408*cos(a)]
+      }))
+      add(trim,surface(20,1,(u,v)=>[side*.568,.258+.52*sin(u*PI)*v,z+.465*cos(u*PI)*v]))
+      add(trim,surface(20,1,(u,v)=>{
+        const a=u*(PI+.22)-.11,r=.357+.057*v
+        return [side*(.856-.011*v),.34+r*sin(a),z+r*cos(a)]
+      }))
+    }
+  }
+  for(const z of wheels)add(trim,new THREE.BoxGeometry(1.17,.397,1.024).translate(0,.61,z))
+  // Recessed floor pan, narrowing behind the wheels and rising into
+  // both bumpers. A flat box sticks through the rounded nose and valance.
+  const pan=[
+    [-2.338,.43,.327,.61],[-2.25,.567,.296,.621],[-2.115,.716,.254,.595],
+    [-1.936,.793,.251,.47],[-1.88,.595,.232,.444],[-1.124,.595,.205,.486],
+    [-1.074,.832,.214,.495],[.908,.831,.215,.49],[.963,.595,.231,.46],
+    [1.71,.595,.239,.455],[1.76,.788,.264,.51],[2.042,.687,.309,.533],
+    [2.236,.539,.384,.536],[2.33,.415,.426,.545],
+  ]
+  add(trim,surface(4,pan.length-1,(_u,_v,i,j)=>{
+    const [z,w,b,t]=pan[j]
+    return [[-w,t,z],[-w,b+.06,z],[0,b,z],[w,b+.06,z],[w,t,z]][i]
+  }))
+  add(black,new THREE.BoxGeometry(1.09,.29,4.27).translate(0,.492,-.04))
+  add(black,new THREE.BoxGeometry(1.13,.098,.034).translate(0,.537,-2.324))
+  for(const z of wheels)add(trim,new THREE.BoxGeometry(1.43,.071,.089).translate(0,.295,z))
+  for(const s of [-1,1]){
+    add(trim,new THREE.BoxGeometry(.033,.19,2.025).translate(s*.811,.383,-.088))
+    for(const x of [.16,.34,.51]){
+      add(black,new THREE.BoxGeometry(.037,.042,1.85).translate(s*x,.216+x*.071,-.065))
+    }
+  }
+  add(black,new THREE.BoxGeometry(.544,.124,.022).translate(0,.753,2.367))
+  add(plate,new THREE.PlaneGeometry(.526,.112).translate(0,.753,2.38))
+  add(plate,new THREE.PlaneGeometry(.526,.112).rotateY(PI).translate(0,.56,-2.459))
+  add(badge,new THREE.CircleGeometry(.05,32).translate(0,.925,2.42))
+  add(badge,new THREE.CircleGeometry(.074,32).rotateY(PI).rotateX(.34).translate(0,.74,-2.408))
+  add(mat.logo,surface(14,3,(u,v)=>{
+    const x=(u-.5)*.51
+    return [x,.588+.082*v,2.384-.136*x*x]
+  }))
+  // Measured lamp depths across both halves of the wraparound light.
+  const contour=[2.363,2.353,2.341,2.325,2.307,2.285,2.256,2.197,2.118]
+  const depth=x=>{
+    if(x<.49)return 2.409-.139*x*x-.221*x**4
+    const index=(x-.49)/.04,i=Math.floor(index)
+    return lerp(contour[i],contour[i+1],index-i)
+  }
+  for(const side of [-1,1]){
+    add(mat.halo,surface(20,1,(u,v)=>{
+      const x=.048+u*.69
+      return [side*x,.912+.087*v,depth(x)+.004]
+    }))
+  }
+  // Sequential left signal, one sorted strip for the existing animation.
+  for(let i=0;i<10;i++)add(mat.indicator,surface(1,1,(u,v)=>{
+    const x=.485+i*.027+.025*u
+    return [-x,.869+.022*v,depth(x)+.005]
+  }))
+}
+
+export function createPassat(logoTexture, trees, valley, compact = Math.min(globalThis.innerWidth, globalThis.innerHeight) < 560, panels=null) {
   const group = new THREE.Group()
   group.name = 'HILTI Passat Variant'
   const standard = (color, roughness, metalness, envMapIntensity = 1) =>
@@ -1088,20 +1207,24 @@ export function createPassat(logoTexture, trees, valley, compact = Math.min(glob
     if (!batches.has(material)) batches.set(material, [])
     batches.get(material).push(geometry)
   }
-  bodywork(add, mat, compact)
-  cabin(add, mat, compact)
-  hatch(add, mat, compact)
-  // Lift the rear sill and tuck its lower valance under the car. Apply once
-  // to the body and its trim so the wheel tread stays on the road.
-  for (const panels of batches.values()) {
-    for (const geometry of panels) {
-      const vertices = geometry.getAttribute('position')
-      for (let i = 0; i < vertices.count; i++) {
-        const z = vertices.getZ(i), y = vertices.getY(i)
-        const rear = smoothstep(z, 1.88, 2.24)
-        vertices.setY(i, y - .057*Math.max(0,y-.99) + rear * .083 * (1 - smoothstep(y, .23, 1.15))
-          - (.034*smoothstep(-z,.035,.43)+.029*smoothstep(z,.84,1.79))*smoothstep(y,1.31,1.47))
-        vertices.setZ(i, z + rear * .082 * (1 - smoothstep(y, .218, .362)))
+  if(panels){
+    dressB9(add,mat,panels)
+  }else{
+    bodywork(add, mat, compact)
+    cabin(add, mat, compact)
+    hatch(add, mat, compact)
+    // Lift the rear sill and tuck its lower valance under the car. Apply once
+    // to the body and its trim so the wheel tread stays on the road.
+    for (const surfaces of batches.values()) {
+      for (const geometry of surfaces) {
+        const vertices = geometry.getAttribute('position')
+        for (let i = 0; i < vertices.count; i++) {
+          const z = vertices.getZ(i), y = vertices.getY(i)
+          const rear = smoothstep(z, 1.88, 2.24)
+          vertices.setY(i, y - .057*Math.max(0,y-.99) + rear * .083 * (1 - smoothstep(y, .23, 1.15))
+            - (.034*smoothstep(-z,.035,.43)+.029*smoothstep(z,.84,1.79))*smoothstep(y,1.31,1.47))
+          vertices.setZ(i, z + rear * .082 * (1 - smoothstep(y, .218, .362)))
+        }
       }
     }
   }
@@ -1109,14 +1232,14 @@ export function createPassat(logoTexture, trees, valley, compact = Math.min(glob
   for (const [material, geometries] of batches) {
     const mesh = new THREE.Mesh(geometries.length === 1 ? geometries[0] : mergeGeometries(geometries), material)
     if(material===mat.paint){
-      trimCollapsedFaces(mesh.geometry)
-      finishPaint(mesh.geometry)
+      if(!panels)trimCollapsedFaces(mesh.geometry)
+      finishPaint(mesh.geometry,!!panels)
     }
     mesh.name = Object.keys(mat).find(key => mat[key] === material) || 'decal'
     mesh.receiveShadow = !material.isMeshBasicMaterial
     group.add(mesh)
   }
-  group.userData.passat = { mat, hubs, travel, indicator: group.getObjectByName('indicator') }
+  group.userData.passat = { imported:!!panels, mat, hubs, travel, indicator: group.getObjectByName('indicator') }
   updatePassat(group, false, 0, 0)
   return group
 }

@@ -14,7 +14,7 @@ import { createDrive } from './drive.js'
 const el=id=>document.getElementById(id)
 const points=new Intl.NumberFormat('de-DE')
 const km=m=> (m/1000).toLocaleString('de-DE',{minimumFractionDigits:2,maximumFractionDigits:2})+' km'
-const labels={maps:'Karte wählen',newsletter:'Newsletter',quality:'Grafik',end:'Feierabend!',paused:'Pause',help:'Spielhilfe',board:'Rangliste',error:'Startproblem'}
+const labels={maps:'Karte wählen',newsletter:'Newsletter',quality:'Grafik',end:'Feierabend!',paused:'Pause',help:'Spielhilfe',about:'Über das Spiel',board:'Rangliste',error:'Startproblem'}
 const audio=new DriveAudio()
 const voice=new DriverVoice(audio)
 let quips=true,voiceTimer
@@ -97,7 +97,7 @@ function show(name){
   el('heading').textContent=name==='end'&&runGoal!==null
     ? (run.score>runGoal?'Geknackt!':'Nicht ganz!')
     : labels[name]
-  for(const id of ['maps','newsletter','quality','help','board','error','stats'])el(id).hidden=id!==(name==='end'?'stats':name)
+  for(const id of ['maps','newsletter','quality','help','about','board','error','stats'])el(id).hidden=id!==(name==='end'?'stats':name)
   el('confirm').querySelector('span').textContent=({end:'Nochmal fahren',paused:'Weiterfahren',error:'Neu laden'})[name]||'Zurück'
   el('home').hidden=!['end','paused','error'].includes(name)
   el('dismiss').hidden=name==='end'||name==='error'
@@ -182,6 +182,11 @@ el('graphics').onclick=()=>{
   show('quality')
 }
 el('rules').onclick=()=>show('help')
+function openAbout(){
+  show('about')
+  el('dismiss').focus({preventScroll:true})
+}
+el('studioInfo').onclick=openAbout
 
 const citySearch=el('findCity'),stageList=el('stageList')
 const normalizeCity=name=>name.toLowerCase().normalize('NFD').replace(/\p{M}/gu,'').replace(/([aou])e/g,'$1')
@@ -333,7 +338,7 @@ el('confirm').onclick=()=>{
 }
 el('dismiss').onclick=closePanel
 el('overlay').onclick=event=>{
-  if(event.target===el('overlay')&&['maps','quality','board','help','newsletter'].includes(screen))closePanel()
+  if(event.target===el('overlay')&&['maps','quality','board','help','about','newsletter'].includes(screen))closePanel()
 }
 
 // Use the very same shield as the result screen. No textures or WebGL
@@ -689,7 +694,15 @@ function openNews(){
   show('newsletter')
 }
 function closePanel(){
-  if(screen==='newsletter')show(returnTo)
+  if(screen==='about'){
+    const url=new URL(location.href)
+    if(url.searchParams.get('info')==='studio'){
+      url.searchParams.delete('info')
+      history.replaceState(history.state,'',url)
+    }
+    menu()
+    el('studioInfo').focus({preventScroll:true})
+  }else if(screen==='newsletter')show(returnTo)
   else if(screen==='paused')resume()
   else menu()
 }
@@ -907,4 +920,5 @@ window.addEventListener('orientationchange', () => {
   controls.clear()
   pulse = 0
 })
+if(new URLSearchParams(location.search).get('info')==='studio')openAbout()
 prepare().catch(()=>{})

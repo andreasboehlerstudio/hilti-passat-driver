@@ -96,8 +96,43 @@ kbd{font:inherit;font-size:.92em;border:1px solid #fffd;border-radius:5px;paddin
 @keyframes open{from{opacity:0;transform:translateY(12px)}}
 #dismiss{position:absolute;top:20px;right:21px;border-color:#fff4;width:34px;height:34px}
 h2{font:italic 900 clamp(36px,6.6vh,62px)/1 var(--race);text-transform:uppercase;margin-bottom:24px;letter-spacing:-.018em}
+/* Keep the studio identity and its info control together in the menu. */
+#studioInfo{min-height:40px;display:grid;align-items:center}
+#studioInfo img{width:100%;display:block}
+#studioInfo span{position:absolute;left:100%;top:0;height:100%;display:flex;align-items:center;gap:6px;padding-left:9px;font-size:13px;white-space:nowrap}
+#studioInfo svg{width:19px;height:19px}
+#studioInfo:hover,#studioInfo:focus-visible{opacity:1}
+#studioInfo:hover b{text-decoration:underline;text-underline-offset:.2em}
+@media(max-width:640px){#studioInfo b{display:none}}
+@media(max-width:430px){body[data-screen="menu"] #studioInfo{max-width:min(27vw,calc(100vw - 245px))}}
+@media(max-width:340px){#studioInfo span{padding-left:5px}}
+[data-screen="about"] .panel{width:min(100%,555px)}
+[data-screen="about"] #heading{font-size:clamp(29px,min(8.7vw,7.2dvh),51px);padding-right:35px;margin-bottom:20px}
+[data-screen="about"] #dismiss{width:40px;height:40px;right:13px;top:13px}
+#about .studio-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+#about img{display:block;width:min(48%,170px)}
+#about .studio-head span{font-size:12px;font-weight:700;color:#c5c6cb;text-transform:uppercase;letter-spacing:.065em;text-align:right}
+#about p{margin:12px 0}
+#about a{color:white;text-decoration:underline;text-underline-offset:.2em}
+#about a:hover,#about a:focus-visible{color:#ffabb2}
+#about .studio-links{display:flex;flex-wrap:wrap;gap:0 20px}
+#about .studio-links a{font-size:15px;display:inline-flex;align-items:center;gap:6px;min-height:42px;font-weight:700;text-decoration-color:var(--red);text-decoration-thickness:2px}
+#about .studio-links svg{width:16px;rotate:-45deg}
+#about section{margin-top:17px;border-top:1px solid #ffffff36;padding-top:16px}
+#about h3{margin:0;font:italic 800 24px/1 var(--race);text-transform:uppercase}
+#about h3 a{display:inline-flex;align-items:center;gap:8px;min-height:44px;margin:-10px 0;text-decoration:none}
+#about h3 svg{width:20px;height:20px;color:var(--red)}
+#about section p{font-size:14px;margin:9px 0 0}
+#about [rel~=license]{white-space:nowrap}
+@media(max-height:500px){
+  [data-screen="about"] #heading{margin-bottom:12px}
+  #about img{width:118px}
+  #about section{margin-top:8px;padding-top:12px}
+}
 .fleet-link{display:inline-flex;align-items:center;gap:12px;min-height:44px;font-weight:700;border-bottom:2px solid var(--red)}
 .fleet-link:hover,.fleet-link:focus-visible{color:#ffabb2}
+.model-credit{display:flex;align-items:center;width:fit-content;min-height:44px;font-size:14px;color:#c5c6cb;text-decoration:underline;text-underline-offset:.2em}
+.model-credit:hover,.model-credit:focus-visible{color:#ffabb2}
 .panel p{font-size:15px;line-height:1.42;color:#c5c6cb;margin:14px 0}
 .panel b{color:#fff}
 .panel .primary{margin:26px 0 0;font-size:23px}

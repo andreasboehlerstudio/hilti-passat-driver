@@ -8,7 +8,7 @@ try{
   for(const [name,width,height] of [['desktop',1366,800],['handy',390,844],['quer',740,360]]){
     const page=await browser.newPage({viewport:{width,height},hasTouch:name!=='desktop'})
     page.on('pageerror',error=>errors.push(error.message))
-    page.on('console',m=>{if(m.type()==='error')errors.push(m.text())})
+    page.on('console',m=>{if(m.type()==='error'||m.text().includes('Using built-in Passat'))errors.push(m.text())})
     await page.goto(base+'modell.html')
     await page.waitForSelector('p[hidden]',{state:'attached',timeout:17000})
     const snap=()=>page.screenshot({path:'qa/studio-'+name+'.png'})
@@ -37,7 +37,13 @@ try{
     assert.deepEqual(await tractor.locator('option').allTextContents(),Object.values(cabNames))
     async function checkLayout(){
       const rects=[]
-      for(const field of [picker,tractor,page.locator('h1'),page.locator('header a'),page.locator('nav')]){
+      const credit=page.locator('header .model-credit')
+      const passat=await picker.inputValue()==='passat'
+      assert.equal(await credit.isVisible(),passat)
+      const fields=[picker,page.locator('h1'),page.locator('header a[href="./"]'),page.locator('nav')]
+      if(passat)fields.push(credit)
+      if(await tractor.isVisible())fields.push(tractor)
+      for(const field of fields){
         const box=await field.boundingBox()
         assert.ok(box&&box.x>=0&&box.y>=0&&box.x+box.width<=width+1&&box.y+box.height<=height+1,
           name+' outside viewport '+field)
@@ -46,6 +52,7 @@ try{
         rects.push(box)
       }
     }
+    await checkLayout()
     const rect=await picker.boundingBox()
     assert.ok(rect.x>=0&&rect.y>=0&&rect.x+rect.width<=width&&rect.y+rect.height<=height)
     assert.equal(await picker.locator('option').count(),Object.keys(catalog).length+1)
