@@ -23,16 +23,16 @@ function run(seed, activeTicks, frequentChanges=false) {
 }
 
 test('replays use the same compact data as the server, including long drives',()=>{
-  assert.equal(run(123,0),'HPD4.123.300.3962.')
+  assert.equal(run(123,0),'HPD5.123.300.6142.')
   const long=run(719,6800,true)
   assert.ok(long.length>6000)
-  assert.match(long,/^HPD4\.719\.\d+\.\d+\.[\w-]+$/)
+  assert.match(long,/^HPD5\.719\.\d+\.\d+\.[\w-]+$/)
 })
 
-test('HPD4 keeps the HPD2 six-bit encoding, including long tick deltas',()=>{
+test('HPD5 keeps the HPD2 six-bit encoding, including long tick deltas',()=>{
   const state={tick:300,score:42n}
   const replay=buildReplay(1,[[0,32],[1,63],[2,0],[128,32]],state)
-  assert.equal(replay,'HPD4.1.300.42.IH9AoD8')
+  assert.equal(replay,'HPD5.1.300.42.IH9AoD8')
   for(const mask of [-1,64,1.5])assert.throws(()=>buildReplay(1,[[0,mask]],state),RangeError)
 })
 
@@ -62,8 +62,12 @@ test('anonymous submission follows repeated server cursors, invalidates the boar
 
 test('only a bounded replay, never a shared card or score, can be offered for later submission',()=>{
   const replay=run(123,0)
-  assert.deepEqual(pendingRun(replay),{replay,score:3962n})
-  for(const candidate of [null,'','300','HPD4.42.0.234.','HPD4.1.12.2./',replay+'x'.repeat(65536),
+  assert.deepEqual(pendingRun(replay),{replay,score:6142n})
+  for(const version of ['HPD1','HPD2','HPD3','HPD4']){
+    const previous=version+'.123.300.3962.'
+    assert.deepEqual(pendingRun(previous),{replay:previous,score:3962n})
+  }
+  for(const candidate of [null,'','300','HPD6.123.300.3962.','HPD4.42.0.234.','HPD5.1.12.2./',replay+'x'.repeat(65536),
     {score:'3962',tick:300}, JSON.stringify({score:'3962'})]){
     assert.equal(pendingRun(candidate),null)
   }

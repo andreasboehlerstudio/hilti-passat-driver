@@ -3,6 +3,9 @@ export const LEFT = 1, RIGHT = 2, GAS = 4, BRAKE = 8, FLASH = 16, BLINK = 32
 export const HZ = 60
 export const LANE_WIDTH = 3.75
 export const MIN_SCORE_SPEED = 180
+export const RADAR_WINDOW = 60
+// Absolute metres from the start. Identical on every route, independent of traffic RNG.
+const RADAR_GAPS = [960, 1240, 1050, 1390, 840]
 const KMH_PER_METRE_PER_TICK = 3.6 * HZ
 const BLINK_DELAY = Math.round(HZ * 1.4)
 const CHANGE_TICKS = 54
@@ -31,10 +34,11 @@ function addCar(s, lane, z, speed, kind = 'car') {
   return car
 }
 
-export function createRun(seed) {
+export function createRun(seed, radar = true) {
   const s = {
     rng: seed >>> 0, tick: 0, speed: 204, bestSpeed: 204,
     lane: 0, x: 0, steerFrom: 0, steerStart: 0, steerTicks: 1,
+    radar: radar ? { next: 210, photos: 0, replies: 0, points: 0, armed: false, last: null, best: null } : null,
     distance: 0, score: 0n, fraction: 0, combo: 1, offTicks: 0,
     overtakeCount: 0, crashed: false, onLeft: true, slow: false, slowTicks: 0,
     flash: 0, flashTarget: null, flashReady: false, lastGain: 0, gainTick: -600,
@@ -309,10 +313,30 @@ function score(s, passes) {
   }
 }
 
+function photograph(s) {
+  const r = s.radar
+  if (!r || s.distance < r.next) return
+  const eligible = s.onLeft && s.speed >= MIN_SCORE_SPEED
+  const reply = eligible && r.armed
+  const speed = Math.round(s.speed)
+  const points = eligible ? speed * (reply ? 20 : 10) : 0
+  r.last = { tick: s.tick, at: r.next, speed, points, reply, offLane: !s.onLeft }
+  if (!r.best || points > r.best.points || (points === r.best.points && speed > r.best.speed)) r.best = r.last
+  r.next += RADAR_GAPS[r.photos % RADAR_GAPS.length]
+  r.photos++
+  if (reply) r.replies++
+  r.armed = false
+  r.points += points
+  s.score += BigInt(points)
+}
+
 export function step(s, mask) {
   if (s.crashed) return s
   s.tick++
   const target = targetAhead(s)
+  // Evaluate the press at the position displayed when the input arrived.
+  if (s.radar && s.onLeft && (mask & FLASH) && !(s.previousSignals & FLASH)
+      && s.radar.next - s.distance <= RADAR_WINDOW) s.radar.armed = true
   drive(s, mask)
   lights(s, mask, target)
   s.cars.sort(byDistance)
@@ -335,6 +359,7 @@ export function step(s, mask) {
     }
   }
   score(s, passes)
+  photograph(s)
   s.cars = s.cars.filter(c => c.z >= -45 && c.z <= 600)
   spawn(s, frontFast, frontRight)
   selectTarget(s)

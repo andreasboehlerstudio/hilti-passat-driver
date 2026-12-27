@@ -76,7 +76,16 @@
       <span id="pace"><span id="driveTime"></span><svg aria-label="Persönlicher Rekord"><use href="#cup"/></svg><span id="personalBest"></span></span>
       <span id="bonus"></span>
     </div>
-    <div id="navigation"><b id="routeNumber">A 5</b><span id="destination">Basel</span><small id="distance">92 km</small><i id="progress"></i></div>
+    <div id="navigation">
+      <b id="routeNumber">A 5</b><span id="destination">Basel</span><small id="distance">92 km</small><i id="progress"></i>
+      <div id="radarHud" hidden>
+        <svg viewBox="0 0 32 26" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true">
+          <path d="M4 7h5l3-4h8l3 4h5q2 0 2 2v13q0 2-2 2H4q-2 0-2-2V9q0-2 2-2Z"/>
+          <circle cx="16" cy="15" r="5"/><path d="M5 11h3"/>
+        </svg>
+        <span id="radarTitle"></span><strong id="radarValue"></strong><i id="radarBar"></i>
+      </div>
+    </div>
     <div id="notice"></div>
     <div id="indicatorInfo"><svg viewBox="0 0 32 22"><use href="#turnSignal"/></svg><span><kbd>Q</kbd> Blinker links</span></div>
     <div id="flashInfo"><svg viewBox="0 0 32 22"><use href="#headlight"/></svg><span><kbd>Leertaste</kbd> Lichthupe</span></div>
@@ -143,6 +152,7 @@
       </div>
       <div id="help" hidden>
         <p><b>Punkte gibt’s nur links</b> ab 180 km/h. Nach zwei Sekunden unter 180 verlierst du auf jeder Spur 600 Punkte pro Sekunde.</p>
+        <p><b>Blitzerfoto</b> gefällig? Links ab 180 km/h bekommst du dein Tempo × 10 als Extrapunkte. Tippe auf den letzten 60 m einmal die <b>Lichthupe</b> für den doppelten Bonus. Bei 300 km/h sind das 6.000 Punkte, unabhängig von deiner Serie.</p>
         <p>Leuchtet das Fernlichtsymbol blau, reagiert auf die <b>Lichthupe</b> nur das nächste Fahrzeug auf deiner Spur. Es weicht meist nach rechts aus. Achte auf seinen Blinker und bremse, wenn die Lücke fehlt.</p>
         <p>Nach <b>10 Sekunden</b> wird der Verkehr auf allen Strecken dichter. Ab drei Minuten ist am meisten los. Nur die Fahrzeit zählt für deinen Dienstgrad.</p>
         <details id="rankGuide">
@@ -212,20 +222,22 @@
       </div>
       <div id="newsletter" hidden>
         <p>Entdecke neue Strecken, Fahrzeuge und Entwicklerprojekte rund um <b>HILTI Passat Driver</b> direkt aus dem Andreas Boehler Studio.</p>
-        <form id="newsForm">
-          <label for="email">Deine E-Mail-Adresse</label>
-          <div class="action-row">
-            <input id="email" type="email" placeholder="name@beispiel.de" autocomplete="email" required maxlength="254">
-            <button type="submit" id="signup">Anmelden <svg><use href="#go"/></svg></button>
-          </div>
-          <label class="consent"><input type="checkbox" id="optin" required><span>Ich möchte den Newsletter per E-Mail erhalten. Ich kann mich jederzeit wieder abmelden.</span></label>
-          <p id="mailHint" hidden role="status"></p>
-        </form>
-        <details class="privacy">
-          <summary>Wie wird meine Adresse verwendet?</summary>
-          <p>Das Andreas Boehler Studio speichert deine Adresse und die Anmeldezeiten getrennt vom Highscore bei Cloudflare in der EU. Brevo übernimmt den Versand. Erst nach deiner Bestätigung bekommst du Spielneuigkeiten. Das Studio erhält dann eine Anmeldebestätigung mit deiner Adresse.</p>
-          <p>Vormerkungen ohne Versand löschen wir nach 30 Tagen. Bestätigungslinks gelten sieben Tage. Ohne Bestätigung löschen wir die Anmeldung danach. Zur Abmeldung nutze den Link in jeder Ausgabe oder schreibe an <a href="mailto:support@andreasboehler.com">support@andreasboehler.com</a>.</p>
-        </details>
+        <div id="subscription">
+          <form id="newsForm">
+            <label for="email">E-Mail für Spielneuigkeiten <span class="optional">· optional</span></label>
+            <div class="action-row">
+              <input id="email" type="email" placeholder="name@beispiel.de" autocomplete="email" inputmode="email" enterkeyhint="done" autocapitalize="off" spellcheck="false" required maxlength="254">
+              <button type="submit" id="signup"><svg aria-hidden="true"><use href="#envelope"/></svg> Anmelden</button>
+            </div>
+            <label class="consent"><input type="checkbox" id="optin" required><span>Ich möchte den Newsletter per E-Mail erhalten. Ich kann mich jederzeit wieder abmelden.</span></label>
+            <p id="mailHint" hidden role="status"></p>
+          </form>
+          <details class="privacy">
+            <summary>Wie wird meine Adresse verwendet?</summary>
+            <p>Das Andreas Boehler Studio speichert deine Adresse und die Anmeldezeiten getrennt vom Highscore bei Cloudflare in der EU. Brevo übernimmt den Versand. Erst nach deiner Bestätigung bekommst du Spielneuigkeiten. Das Studio erhält dann eine Anmeldebestätigung mit deiner Adresse.</p>
+            <p>Vormerkungen ohne Versand löschen wir nach 30 Tagen. Bestätigungslinks gelten sieben Tage. Ohne Bestätigung löschen wir die Anmeldung danach. Zur Abmeldung nutze den Link in jeder Ausgabe oder schreibe an <a href="mailto:support@andreasboehler.com">support@andreasboehler.com</a>.</p>
+          </details>
+        </div>
       </div>
       <div id="stats" hidden>
         <div id="runSummary">
@@ -234,6 +246,10 @@
             <div><small>Fahrzeit</small><strong id="driveDuration"></strong></div>
           </div>
           <div id="numbers"></div>
+          <div id="radarSlip" hidden>
+            <div class="radar-photo"><img src="./blitzer.webp" width="100" height="62" loading="lazy" alt="Passat aus Sicht des Blitzers"><b id="radarSpeed"></b></div>
+            <div><strong id="radarTotal"></strong><span id="radarJoke"></span></div>
+          </div>
         </div>
         <div id="promotion">
           <svg class="badge" viewBox="0 0 52 60" aria-hidden="true">
@@ -259,15 +275,14 @@
         </div>
         <div id="entry">
         <form id="scoreForm" novalidate>
-          <div class="driver-label"><label for="nickname">Dein Name für die Rangliste</label><strong id="entryScore" hidden></strong></div>
+          <div class="driver-label"><label for="nickname">Name für die Rangliste <span class="optional">· optional</span></label><strong id="entryScore" hidden></strong></div>
           <div class="action-row">
-            <input id="nickname" minlength="2" maxlength="18" placeholder="Dein Spitzname" autocomplete="nickname" enterkeyhint="go" autocorrect="off" spellcheck="false" aria-describedby="sendHint" required>
+            <input id="nickname" minlength="2" maxlength="18" placeholder="Dein Spitzname" autocomplete="nickname" enterkeyhint="go" autocorrect="off" spellcheck="false" aria-describedby="sendHint">
             <button type="submit" id="send"><svg aria-hidden="true"><use href="#cup"/></svg><span>Eintragen</span></button>
           </div>
           <p id="sendHint" role="status"></p>
         </form>
         <button id="openBoard" hidden>Rangliste ansehen <svg><use href="#go"/></svg></button>
-        <button id="news"><svg><use href="#envelope"/></svg>Spielneuigkeiten per E-Mail</button>
         </div>
       </div>
       <p id="error" hidden></p>

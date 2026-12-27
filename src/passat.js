@@ -999,6 +999,9 @@ function reflectRoadside(material, trees, valley, travel, glazing) {
         }
       }
       #include <opaque_fragment>
+      // In the driving scene this is a material tag in the lens buffer,
+      // between the water and sky masks. Glass still gets the scene grade.
+      if (!glazing) gl_FragColor.a = .52;
     `)
   }
 }

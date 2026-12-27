@@ -10,7 +10,8 @@ const formats = {
   HPD1: { sim: legacy, radix: 32 },
   HPD2: { sim: hpd2, radix: 64 },
   HPD3: { sim: hpd3, radix: 64 },
-  HPD4: { sim: current, radix: 64 },
+  HPD4: { sim: current, radix: 64, radar: false },
+  HPD5: { sim: current, radix: 64, radar: true },
 }
 
 const SITE = 'https://andreasboehlerstudio.github.io'
@@ -48,7 +49,7 @@ async function readBody(request) {
 
 function parseReplay(replay) {
   if (typeof replay !== 'string' || replay.length > 65536) throw new Invalid()
-  const parts = /^(HPD[1234])\.(\d{1,10})\.(\d{1,7})\.(\d{1,20})\.([\w-]*)$/.exec(replay)
+  const parts = /^(HPD[1-5])\.(\d{1,10})\.(\d{1,7})\.(\d{1,20})\.([\w-]*)$/.exec(replay)
   if (!parts) throw new Invalid()
   const [, version, seed, count, claim, payload] = parts
   const ticks = Number(count)
@@ -158,7 +159,7 @@ async function submit(request, { DB, LIMITER }) {
     if (!row) throw new Invalid(409, 'Prüfung abgelaufen. Bitte erneut einreichen.')
     check = restore(row.progress)
   } else {
-    check = { run: input.sim.createRun(input.seed), offset: 0, at: 0, mask: 0 }
+    check = { run: input.sim.createRun(input.seed, input.radar), offset: 0, at: 0, mask: 0 }
     nextChange(check, input)
   }
   const { run } = check

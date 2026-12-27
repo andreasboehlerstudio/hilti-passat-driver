@@ -262,6 +262,13 @@ export class DriveAudio {
     this.burst(2680, 980, 0.68, 0.046, 0.001, -0.21, 0.106)
   }
 
+  shutter() {
+    if (!this.enabled || !this.ctx) return
+    this.burst(5400, 1700, 1.28, .056, .001, -.47)
+    this.burst(1570, 310, 1.56, .123, .003, -.39, .012)
+    this.burst(4100, 680, .91, .073, .002, -.51, .157)
+  }
+
   duck(active) {
     if (this.engineMix) fade(this.engineMix.gain, active ? .36 : 1, this.ctx.currentTime, active ? .045 : .23)
   }

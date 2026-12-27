@@ -2,7 +2,7 @@ import * as T from 'three'
 import { routeAt } from './route.js'
 
 // The sky shader uses alpha .56..1 for the solar disc. Water owns the
-// range below .49. Opaque geometry resets alpha to 1, so a white truck or
+// range below .49. Player paint writes .52, other opaque geometry 1. A truck or
 // road sign can occlude the light even when its RGB has clipped to white.
 export function projectSun(out,alignment,view){
   const pitch=-view.rotation.x-alignment.elevation
@@ -125,7 +125,7 @@ export function makeLens(renderer,profile){
           float a=float(i)*2.39996;
           vec2 offset=vec2(cos(a)/aspect,sin(a))*radius*sqrt((float(i)+.5)*.05);
           vec4 disc=texture2D(frame,sun+offset);
-          exposed+=step(.50,disc.a)*clamp((1.-disc.a)/.44,0.,1.);
+          exposed+=step(.55,disc.a)*clamp((1.-disc.a)/.44,0.,1.);
         }
         vec2 clip=abs(sun-.5);
         visibility=daylight*smoothstep(.03,.93,exposed/20.)*(1.-smoothstep(.467,.512,max(clip.x,clip.y)));
@@ -186,7 +186,14 @@ export function makeLens(renderer,profile){
           col=mix(col,tint,weight*.59);
           col+=max(vec3(0.),tint-.31)*weight*.4;
         }
-        col=grade(col);
+        // Keep the original paint response under the cooler hemisphere.
+        // The small gap between water and sky encodes only the Passat's
+        // enamel, without an extra render target or screen-space cutout.
+        if(abs(pixel.a-.52)<.012){
+          col*=vec3(1.105,1.02,1.);
+          float luma=dot(col,vec3(.2126,.7152,.0722));
+          col=max(vec3(0.),mix(vec3(luma),col,1.095)*1.07-vec3(.010,.008,.004));
+        }else col=grade(col);
         if(visibility>.001)col+=optics(st)*visibility;
         vec2 edge=st-.5;
         float vignette=smoothstep(.055,.54,dot(edge,edge));

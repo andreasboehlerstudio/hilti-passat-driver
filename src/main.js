@@ -4,6 +4,7 @@ import { shareCard, scoreCard, savedCard, challengeTarget, readChallenge, nickna
 import { DriverVoice } from './voice.js'
 import comments from '../scripts/lines.json'
 import { DriveAudio } from './audio.js'
+import { radarDisplay } from './radar-ui.js'
 import { getBoard, buildReplay, pendingRun, submitScore, subscribe } from './leaderboard.js'
 import { attachTouch } from './device.js'
 import { routeAt, stagesForMenu } from './route.js'
@@ -20,6 +21,7 @@ const voice=new DriverVoice(audio)
 let quips=true,voiceTimer
 const controls=new Map()
 const flashButton=document.querySelector('[data-key="16"]')
+const radar=radarDisplay(el,flashButton,audio,points)
 const scorePanel=document.querySelector('.score')
 const indicatorButton=document.querySelector('[data-key="32"]')
 const indicatorInfo=el('indicatorInfo')
@@ -101,6 +103,7 @@ function show(name){
   el('confirm').querySelector('span').textContent=({end:'Nochmal fahren',paused:'Weiterfahren',error:'Neu laden'})[name]||'Zurück'
   el('home').hidden=!['end','paused','error'].includes(name)
   el('dismiss').hidden=name==='end'||name==='error'
+  if(name==='end'||name==='newsletter')prepareSubscription(name==='end')
   if(name==='board'||name==='end')showScoreForm()
   document.querySelector('.panel').scrollTop=0
 }
@@ -519,6 +522,7 @@ function finish(){
     pair.append(number,label)
     el('numbers').append(pair)
   }
+  radar.receipt(run.radar,quips)
   entry={run:pendingRun(buildReplay(seed,inputs,run))}
   keepRun(entry.run)
   setTimeout(()=>{
@@ -560,10 +564,19 @@ const scoreForm=el('scoreForm')
 const driver=el('nickname')
 const send=el('send')
 let entry={}
-let publishedName=''
+let publishedName='',guestName=''
+function guestAlias(){
+  if(!guestName){
+    guestName='Gast-'+crypto.getRandomValues(new Uint32Array(1))[0].toString(16).padStart(8,'0').toUpperCase()
+    saveLocal('guest',guestName)
+  }
+  return guestName
+}
 try{
   publishedName=nickname(localStorage.getItem('hpd.name'))
-  driver.value=publishedName
+  guestName=localStorage.getItem('hpd.guest')||''
+  if(!/^Gast-[0-9A-F]{8}$/.test(guestName))guestName=''
+  driver.value=publishedName===guestName?'':publishedName
 }catch{}
 try{
   entry.run=pendingRun(sessionStorage.getItem('hpd.pendingRun'))
@@ -588,16 +601,15 @@ function showScoreForm(){
   const startFirst=onBoard&&!entry.run
   const locked=!!entry.busy||(!onBoard&&!entry.run)
   driver.disabled=send.disabled=locked
-  driver.required=!startFirst
   driver.removeAttribute('aria-invalid')
-  send.querySelector('span').textContent=startFirst?'Fahrt starten':entry.busy?'Prüfung …':entry.done?'Geprüft':'Eintragen'
+  send.querySelector('span').textContent=startFirst?'Fahrt starten':entry.busy?'Prüfung …':entry.done?'Geprüft':driver.value.trim()?'Eintragen':'Als Gast'
   send.querySelector('use').setAttribute('href',startFirst?'#go':'#cup')
   el('entryScore').hidden=!(onBoard&&entry.run)
   el('entryScore').textContent=entry.run?points.format(entry.run.score)+' Pkt.':''
   el('openBoard').hidden=!entry.done
   el('sendHint').textContent=entry.message||(startFirst
     ? 'Nach der Fahrt mit diesem Namen eintragen.'
-    : entry.run?'Ohne Konto · Name und Fahrwerte werden öffentlich.':'Diese Fahrt ist zu lang für die Rangliste.')
+    : entry.run?'Name und Fahrwerte sind öffentlich.':'Diese Fahrt ist zu lang für die Rangliste.')
 }
 
 // On mobile the keyboard can cover the bottom half of the layout viewport.
@@ -606,15 +618,18 @@ function fitDriverForm(){
   const view=window.visualViewport
   const overlay=el('overlay')
   if(!view||!['end','board'].includes(screen))return
-  const typing=(driver===document.activeElement||overlay.classList.contains('entering-name'))
+  const focused=document.activeElement
+  const editingEmail=screen==='end'&&el('subscription').contains(focused)
+  const typing=(driver===focused||editingEmail||overlay.classList.contains('entering-name'))
     && view.height<innerHeight-65
   overlay.classList.toggle('entering-name',typing)
   if(typing){
     overlay.style.setProperty('--name-height',view.height+'px')
     overlay.style.setProperty('--name-top',view.offsetTop+'px')
     const panel=scoreForm.closest('.panel')
-    const delta=driver.getBoundingClientRect().top-panel.getBoundingClientRect().top
-    panel.scrollTop+=delta-(panel.clientHeight-driver.offsetHeight)/2
+    const field=editingEmail?el('email'):driver
+    const delta=field.getBoundingClientRect().top-panel.getBoundingClientRect().top
+    panel.scrollTop+=delta-Math.max(0,(panel.clientHeight-field.offsetHeight-(editingEmail?90:0))/2)
   }
 }
 driver.addEventListener('focus',fitDriverForm)
@@ -623,6 +638,7 @@ window.visualViewport?.addEventListener('scroll',fitDriverForm)
 
 driver.oninput=()=>{
   if(entry.run){
+    send.querySelector('span').textContent=driver.value.trim()?'Eintragen':'Als Gast'
     try{sessionStorage.setItem('hpd.pendingName',nickname(driver.value))}catch{}
   }
   if((entry.message||driver.hasAttribute('aria-invalid'))&&!entry.busy){
@@ -641,7 +657,7 @@ scoreForm.onsubmit=async event=>{
   event.preventDefault()
   if(!['end','board'].includes(screen)||send.disabled||entry.busy)return
   const name=nickname(driver.value)
-  if(!name&&(entry.run||driver.value.trim())){
+  if(!name&&driver.value.trim()){
     driver.setAttribute('aria-invalid','true')
     el('sendHint').textContent='2–18 Zeichen. Erlaubt sind Buchstaben, Zahlen, Leerzeichen, Punkt, Bindestrich und Unterstrich.'
     driver.focus()
@@ -653,12 +669,15 @@ scoreForm.onsubmit=async event=>{
     return
   }
   rememberDriver()
+  // A guest alias is only generated on an explicit score submission.
+  // Reuse it so repeat attempts improve one entry.
+  const alias=name||guestAlias()
   const current=entry
   current.busy=true
   current.message='Fahrt wird geprüft …'
   showScoreForm()
   try{
-    const result=await submitScore(name,current.run.replay,percent=>{
+    const result=await submitScore(alias,current.run.replay,percent=>{
       if(current===entry)el('sendHint').textContent=current.message='Fahrt wird geprüft · '+percent+' %'
     })
     if(current!==entry)return
@@ -669,9 +688,9 @@ scoreForm.onsubmit=async event=>{
       current.run=null
       current.done=true
       if(result.rank){
-        publishedName=name
-        saveLocal('name',name)
-        current.message='Eingetragen! '+name+' liegt auf Platz '+result.rank+'.'
+        publishedName=alias
+        saveLocal('name',alias)
+        current.message='Eingetragen! '+alias+' liegt auf Platz '+result.rank+'.'
       }else current.message='Gültige Fahrt. Für die Top 30 hat es diesmal nicht gereicht.'
     }
     if(screen==='board')board(true)
@@ -684,15 +703,26 @@ scoreForm.onsubmit=async event=>{
   }
 }
 
-let returnTo='menu'
-function openNews(){
-  returnTo=screen
+// Two independent forms. Move the same newsletter controls so the
+// confirmation flow stays identical without attaching email to a replay.
+let subscriptionSession=0
+function prepareSubscription(inline){
+  subscriptionSession++
+  const area=el('subscription')
+  el(inline?'entry':'newsletter').append(area)
+  area.classList.remove('editing')
   el('newsForm').reset()
   el('signup').disabled=false
   el('mailHint').hidden=true
-  document.querySelector('.privacy').open=false
-  show('newsletter')
+  area.querySelector('.privacy').open=false
 }
+function revealConsent(){
+  el('subscription').classList.add('editing')
+  fitDriverForm()
+}
+el('email').addEventListener('focus',revealConsent)
+el('email').addEventListener('input',revealConsent)
+el('newsForm').addEventListener('invalid',revealConsent,true)
 function closePanel(){
   if(screen==='about'){
     const url=new URL(location.href)
@@ -702,13 +732,13 @@ function closePanel(){
     }
     menu()
     el('studioInfo').focus({preventScroll:true})
-  }else if(screen==='newsletter')show(returnTo)
-  else if(screen==='paused')resume()
+  }else if(screen==='paused')resume()
   else menu()
 }
-el('newsMenu').onclick=el('news').onclick=openNews
+el('newsMenu').onclick=()=>show('newsletter')
 el('newsForm').onsubmit=async event=>{
   event.preventDefault()
+  const session=subscriptionSession
   const email=el('email').value.trim()
   const consent=el('optin').checked
   if(!consent||!event.target.reportValidity()||el('signup').disabled)return
@@ -718,11 +748,14 @@ el('newsForm').onsubmit=async event=>{
   el('signup').disabled=true
   try{
     const reply=await subscribe(email,consent)
+    if(session!==subscriptionSession)return
     el('newsForm').reset()
+    el('subscription').classList.remove('editing')
     hint.textContent=reply.deliveryEnabled
       ? 'Danke! Bei einer neuen Anmeldung erhältst du eine E-Mail. Öffne den Link und tippe innerhalb von 7 Tagen auf „Anmeldung bestätigen“.'
       : 'Danke! Deine Adresse ist für die Bestätigung vorgemerkt. Der Mailversand ist noch nicht aktiv.'
   }catch{
+    if(session!==subscriptionSession)return
     hint.textContent='Anmeldung nicht möglich. Prüfe deine Adresse oder versuche es später erneut.'
     el('signup').disabled=false
   }
@@ -750,6 +783,7 @@ function hud(){
     previousRoute=key
   }
   el('progress').style.transform='scaleX('+target.progress+')'
+  radar.update(run)
   updateTime()
   el('points').textContent=points.format(run.score)
   el('combo').textContent='×'+run.combo

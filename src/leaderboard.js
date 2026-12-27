@@ -1,6 +1,6 @@
 const API = import.meta.env?.DEV ? 'http://127.0.0.1:8787/scores' : 'https://hpd-rangliste.wardrobedraft-service.workers.dev/scores'
 
-// HPD4 changes only the difficulty curve. HPD2–4 share six-bit input masks
+// HPD5 adds speed-camera bonuses. HPD2–5 share six-bit input masks
 // and variable-length tick deltas.
 // Most button releases take one byte. Pauses need no special handling.
 function pack(inputs) {
@@ -20,14 +20,14 @@ function pack(inputs) {
 }
 
 export function buildReplay(seed,inputs,state) {
-  return ['HPD4', seed >>> 0, state.tick, state.score, pack(inputs)].join('.')
+  return ['HPD5', seed >>> 0, state.tick, state.score, pack(inputs)].join('.')
 }
 
 // A share card alone cannot prove a result. Only keep the last unsent run
 // in the current tab. The server still replays every input before publishing.
 export function pendingRun(replay) {
   if(typeof replay!=='string'||replay.length>65536)return null
-  const match=/^HPD4\.\d{1,10}\.[1-9]\d{0,6}\.(\d{1,20})\.[\w-]*$/.exec(replay)
+  const match=/^HPD[1-5]\.\d{1,10}\.[1-9]\d{0,6}\.(\d{1,20})\.[\w-]*$/.exec(replay)
   return match?{replay,score:BigInt(match[1])}:null
 }
 

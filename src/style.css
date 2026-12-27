@@ -160,15 +160,14 @@ h2{font:italic 900 clamp(36px,6.6vh,62px)/1 var(--race);text-transform:uppercase
 .action-row button,#openBoard{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px;font-weight:700;font-size:15px}
 .action-row button{background:#ffffff18;border:1px solid #fff4;padding:0 12px;border-radius:4px}
 .action-row button:disabled{opacity:.5;cursor:default}
-#news{display:inline-flex;align-items:center;gap:8px;min-height:44px;font-weight:700;font-size:14px}
-#news:hover,.privacy a{color:#ffabb2}
+.privacy a{color:#ffabb2}
 .privacy summary{padding:9px 0;font-weight:700;font-size:14px;cursor:pointer}
 #newsForm p,.privacy p{font-size:14px;margin:9px 0;overflow-wrap:anywhere}
 #newsForm{margin-top:22px}
 #newsForm .consent{display:flex;align-items:flex-start;gap:10px;line-height:1.4;padding-top:10px;cursor:pointer}
 #optin{accent-color:#e50625;width:20px;height:20px;flex-shrink:0;margin:0}
 #mailHint{padding:11px 13px;background:#ffffff0d;border-left:3px solid #e50625}
-#quality,#scoreForm,#openBoard,#news{touch-action:manipulation}
+#quality,#scoreForm,#openBoard,#newsForm{touch-action:manipulation}
 .subnav{gap:clamp(12px,1.35em,28px)}
 @media(max-width:750px){
   .subnav{font-size:clamp(13px,3.8vw,16px);gap:3.4vw;margin-left:0}
@@ -377,6 +376,20 @@ body:not([data-screen="menu"]) #graphics{display:none}
 #navigation b{font-size:.84em;border:1px solid #ffffffac;border-radius:4px;padding:.2em .38em .24em}
 #navigation small{font-size:.85em;font-variant-numeric:tabular-nums;color:#e3edf8}
 #navigation i{position:absolute;inset:auto 0 0;height:2px;background:#ffe4a3;transform-origin:left}
+/* Speed trap replaces the route sign briefly, leaving traffic warnings visible. */
+#navigation.measuring{padding:.42em .72em;background:linear-gradient(112deg,#302123f7,#0d111af2);box-shadow:0 2px 9px #0005}
+#navigation.measuring>:not(#radarHud){display:none}
+#radarHud{--lamp:#ffbe65;display:flex;align-items:center;gap:.57em}
+#radarHud svg{width:1.55em;height:1.35em;color:var(--lamp);stroke-width:2.5}
+#radarHud strong{color:var(--lamp);font-weight:700;font-variant-numeric:tabular-nums;text-align:right;min-width:3em}
+#navigation #radarBar{background:var(--lamp);height:3px}
+#radarHud[data-phase=ready]{--lamp:#fff3b3}
+#navigation.measuring:has([data-phase=ready]){background:linear-gradient(100deg,#b91221,#830d18ed)}
+#radarHud:is([data-phase=armed],[data-phase=success]){--lamp:#80f2cc}
+#radarHud[data-phase=miss]{--lamp:#ff937b}
+#touch button.counter{background:linear-gradient(#a94318e8,#652310ed);box-shadow:0 0 14px #ff941e72;border-color:#ffc876}
+#flashInfo.counter svg,#touch .counter svg{color:#ffdc91;filter:drop-shadow(0 0 6px #ff8e31)}
+#flashInfo.counter span{visibility:visible}
 #weather{display:flex;gap:6px;grid-column:1/-1;margin:7px 0 0;padding:0;border:0;min-width:0}
 #weather legend{text-transform:uppercase;letter-spacing:.1em;margin-bottom:9px;font-weight:700;font-size:13px}
 #quality #weather button{flex:1;padding:12px 4px;font-weight:700;text-align:center;font-size:clamp(12px,3.4vw,16px)}
@@ -621,6 +634,27 @@ body:not([data-screen="menu"]) #graphics{display:none}
 #result.wide{font-size:clamp(23px,7vw,37px)}
 #driveDuration{font-size:clamp(28px,4.7dvh,40px);color:#e4e6ed}
 [data-screen="end"] #numbers{padding:12px 0 16px;margin:0;border-bottom:0}
+#radarSlip{
+  display:flex;align-items:center;gap:12px;padding:7px 10px 7px 8px;margin:0 0 10px;
+  background:linear-gradient(113deg,#ede9df,#d9d4c9);color:#211f20;
+  border-left:4px solid #d01422;line-height:1.15
+}
+#radarSlip strong{display:block;color:#9e0a1a;font:italic 800 19px/1 var(--race);text-transform:uppercase}
+#radarJoke{font-size:14px;display:block;margin-top:3px}
+.radar-photo{position:relative;flex:none;width:84px;transform:rotate(-2deg);border:2px solid #fff;box-shadow:0 1px 3px #20130c55}
+.radar-photo img{width:100%;height:auto;display:block;filter:grayscale(1) contrast(1.25) sepia(.18)}
+.radar-photo b{position:absolute;top:0;left:0;padding:1px 3px;color:#fff4d9;background:#080707bf;font:700 9px monospace}
+@media (max-width:440px),(max-height:775px){
+  #radarSlip{padding:5px 7px;gap:9px;margin-bottom:7px}
+  .radar-photo{width:69px}
+  #radarSlip strong{font-size:16px}
+  #radarJoke{font-size:13px}
+}
+@media (max-height:420px) and (orientation:landscape){
+  #radarSlip{padding:3px 6px;margin-bottom:4px;gap:8px}
+  .radar-photo{width:56px}
+  #radarJoke{font-size:12px;margin-top:1px}
+}
 #promotion{
   display:flex;gap:14px;align-items:center;
   background:linear-gradient(112deg,#302b2b,#1a1b20 88%);border:1px solid #ffffff21;
@@ -651,7 +685,7 @@ body:not([data-screen="menu"]) #graphics{display:none}
 #rankNext{display:block;margin-top:5px;font-size:13px;line-height:1.2;color:#e3e3e8}
 #hearAgain{width:44px;height:44px}
 [data-screen="end"] #confirm{transform:translateZ(0)}
-#news,#openBoard{min-height:40px}
+#openBoard{min-height:40px}
 #entry{margin-bottom:8px}
 [data-screen="end"] .panel .primary{margin:0;min-height:48px;font-size:22px;padding:.52em .9em}
 [data-screen="end"] #home{margin:0;min-height:44px}
@@ -683,7 +717,7 @@ body:not([data-screen="menu"]) #graphics{display:none}
   #sendHint{font-size:12px;line-height:1.24;margin:6px 0 1px}
   [data-screen="end"] .panel .primary{min-height:44px;padding:6px 13px;font-size:18px}
   [data-screen="end"] #home{font-size:14px}
-  #news,#openBoard{min-height:36px}
+  #openBoard{min-height:36px}
 }
 @media (orientation:landscape) and (max-height:610px) and (min-width:540px){
   [data-screen="end"] .panel{
@@ -702,7 +736,7 @@ body:not([data-screen="menu"]) #graphics{display:none}
   #driverRemark{font-size:14px}
   #scoreForm input{padding:8px}
   #scoreForm button{padding-inline:8px}
-  #news,#openBoard{min-height:36px;margin:0}
+  #openBoard{min-height:36px;margin:0}
   [data-screen="end"] #numbers{padding:4px 0 7px}
   .run-values small{display:block}
   #result,#driveDuration{font-size:26px;margin:0}
@@ -1068,6 +1102,47 @@ body:not([data-screen="menu"]) #graphics{display:none}
   #entry #send{font-size:14px;padding-inline:8px}
 }
 
+/* Independent optional actions on the result sheet. */
+.optional{font-weight:500;color:#bbbfc8}
+#newsletter .optional,#boardEntry .optional{display:none}
+#entry #newsForm{margin:11px 0 13px}
+#entry #newsForm>label:first-child{color:#fff;font-weight:700;line-height:1.15;margin-bottom:7px}
+#entry #newsForm .action-row{gap:7px}
+#entry .action-row button{width:118px}
+#entry #signup{padding-inline:6px;background:#282c33;border-color:#62666e}
+#entry #email{min-height:44px}
+#entry #newsForm .consent{font-size:13px;margin:0;padding-top:9px}
+#entry .privacy summary{font-size:13px;color:#ddd;padding:5px 0 9px}
+#entry #subscription:not(.editing) :is(.consent,.privacy){display:none}
+#entry #subscription.editing{padding-bottom:3px}
+#entry #mailHint{font-size:13px;line-height:1.3}
+@media (max-width:380px),(max-height:610px){
+  #entry .action-row :is(#signup,#send){width:92px;padding-inline:5px;font-size:14px}
+  #entry .action-row button svg{display:none}
+  #entry #newsForm{margin:7px 0}
+  #entry #sendHint{font-size:12px;line-height:1.2}
+  #entry #newsForm>label:first-child,#entry #scoreForm .driver-label{margin-bottom:4px}
+}
+@media (orientation:portrait) and (max-height:705px){
+  [data-screen="end"] .panel{padding-block:5px}
+  #entry #newsForm{margin:7px 0 8px}
+  #entry #sendHint{margin:3px 0}
+  #promotion,#radarSlip,#verdict{padding-block:4px;margin-bottom:4px}
+  #verdict small,.run-values small{display:block;line-height:1.1}
+  .rank-copy small{line-height:1.1}
+  #rankName{margin:2px 0 3px}
+  #rankNext{margin-top:2px}
+  #driverRemark{line-height:1.1}
+  #radarJoke{font-size:12px}
+  .radar-photo{width:58px}
+  [data-screen="end"] #numbers{padding:4px 0}
+  [data-screen="end"] h2{margin-bottom:3px}
+}
+@media (orientation:landscape) and (max-height:415px) and (min-width:540px){
+  #entry #newsForm{margin:8px 0 0}
+  #entry #sendHint{margin:3px 0}
+  #entry #email{padding:8px}
+}
 :is([data-screen="end"],[data-screen="board"]) #overlay.entering-name{
   inset:var(--name-top) 0 auto;height:var(--name-height);padding-block:5px;grid-template-rows:minmax(0,1fr)
 }

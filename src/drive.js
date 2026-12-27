@@ -13,6 +13,7 @@ import {fleetSequence} from './fleet-sequence.js'
 import { createTrafficVehicle, repaintVehicle, warmVehicle, signalVehicle, trafficReflections, selectTrafficDetail, distantTraffic } from './traffic.js'
 import { buildRoad, alignment } from './road.js'
 import { landscape } from './landscape.js'
+import { createSpeedCamera } from './speed-camera.js'
 
 import { paintMap,fleetLogo } from './fleet-logo.js'
 
@@ -324,6 +325,8 @@ export async function createDrive(canvas,mode='auto') {
   const headlamps=Array.from({length:3},()=>new T.Vector3(0,-100,0))
   const road=buildRoad(scene,gravel,wood,headlamps)
   const scenery=landscape(scene,valley,trees,grove,profile)
+  const speedCamera=createSpeedCamera(scene)
+  const reduceFlash=matchMedia('(prefers-reduced-motion: reduce)')
   const props=createRouteProps(scene,profile)
   const reflectTraffic=trafficReflections(trees,valley)
   const cars=vehicles(scene,addShadow,profile,headlamps)
@@ -392,6 +395,12 @@ export async function createDrive(canvas,mode='auto') {
       const yaw=Math.atan2(x,z)+Math.atan((portrait ? .015 : profileShot ? .323 : .361)*tan*camera.aspect)
       camera.rotation.set(-Math.atan2(height-.78,Math.hypot(x,z))+(portrait?.055:.115)*tan,yaw,0)
     }
+    // The lens sits down the road from the measurement line. Keep the
+    // same physical pole in place until the chase camera has passed it.
+    const radar=shot?null:run.radar, last=radar?.last
+    const station=last && run.distance-last.at<=32 ? last.at : radar?.next
+    const flash=last&&!reduceFlash.matches ? Math.max(0,1-(run.tick-last.tick)/15) : 0
+    speedCamera(frame,station==null?Infinity:station+18-run.distance,flash)
     scenery(frame,camera)
     props(frame,run)
     lens(scene,camera,frame,shot ? 0 : run.speed,player,(1-overcast)*daylight)
