@@ -1,6 +1,86 @@
 import * as T from 'three'
 import { routeAt } from './route.js'
 
+// The sky shader uses alpha .56..1 for the solar disc. Water owns the
+// range below .49. Opaque geometry resets alpha to 1, so a white truck or
+// road sign can occlude the light even when its RGB has clipped to white.
+export function projectSun(out,alignment,view){
+  const pitch=-view.rotation.x-alignment.elevation
+  const y=Math.tan(pitch+Math.atan(alignment.sunY))
+  const x=Math.tan(alignment.sunX-alignment.heading+view.rotation.y)*(Math.cos(pitch)+y*Math.sin(pitch))
+  const fov=Math.tan(view.fov*Math.PI/360)
+  return out.set(.5+.5*x/(fov*view.aspect),.5+.5*y/fov)
+}
+
+// Keep all optics in the game's existing full-screen render. The HUD is
+// drawn separately. Cut the secondary reflections for reduced motion.
+export function filmSettings(out,area,weather,profile){
+  const cloud=weather.cloud
+  const twilight=area.dusk
+  const evening=1-T.MathUtils.smoothstep(area.height,.06,.29)
+  const warmth=(1-cloud)*(.19+.81*evening)
+  const exposure=(.91+.14*twilight+.06*weather.snow-.04*weather.rain)
+  const flares=profile.motion.matches ? .22 : profile.compact ? .78 : 1
+  return out.set(warmth,exposure,flares,twilight)
+}
+
+const filmGLSL=`
+      // Soft octagonal pupils travel along the optical axis. Keep the
+      // physical aspect even on portrait phones and ultra-wide displays.
+      float pupil(vec2 p,float radius){
+        vec2 q=abs(p)/radius;
+        float r=max(max(q.x,q.y),.7071*(q.x+q.y));
+        return (1.-smoothstep(.76,1.14,r))*(.36+.64*smoothstep(.35,.91,r));
+      }
+      vec3 optics(vec2 uv){
+        vec2 scale=vec2(aspect,1.);
+        vec2 p=(uv-.5)*scale,axis=(sun-.5)*scale;
+        vec2 d=p-axis;
+        float dist=length(d);
+        float warmth=film.x;
+        vec3 amber=mix(vec3(1.,.8,.60),vec3(1.,.415,.117),warmth);
+        float corona=.105*exp(-5.55*dist)+.58*exp(-25.*dist);
+        vec3 result=amber*corona+vec3(1.,.82,.52)*exp(-45.*dist);
+        // Long barrel reflections and a thin anamorphic core at the light.
+        float vertical=abs(d.y);
+        float horizontal=abs(d.x);
+        float line=exp(-vertical*min(resolution.y*.59,740.)-horizontal*3.6);
+        float haze=exp(-vertical*101.-horizontal*4.8);
+        vec3 glass=mix(amber,vec3(.27,.58,1.),smoothstep(.02,.46,horizontal));
+        result+=glass*(.43*line+.103*haze)*film.z;
+        if(dist<.22){
+          float angle=atan(d.y,d.x+.000001);
+          float star=pow(abs(cos(angle*6.+.42)),42.);
+          result+=amber*.32*star*exp(-dist*16.)*(1.-smoothstep(.16,.22,dist));
+        }
+        // Sparse internal reflections, displaced from the light. The
+        // central region near the vanishing point stays readable.
+        float offset=smoothstep(.07,.38,length(axis));
+        vec3 ghosts=vec3(.126,.047,.005)*pupil(p-axis*.52,.034);
+        ghosts+=vec3(.008,.045,.055)*pupil(p+axis*.41,.021);
+        ghosts+=vec3(.011,.034,.027)*pupil(p+axis*.64,.049);
+        ghosts+=vec3(.059,.017,.007)*pupil(p+axis*1.14,.093);
+        vec2 rim=p+axis*.88;
+        float ring=length(rim);
+        ghosts+=vec3(.025,.013,.008)*exp(-88.*abs(ring-.156));
+        return result+ghosts*(film.z*offset);
+      }
+      vec3 grade(vec3 rgb){
+        // Keep saturated paint, indicators and brake lamps distinct from
+        // the cooler fill light. Roll the shoulder off before adding flare.
+        float luma=dot(rgb,vec3(.2126,.7152,.0722));
+        float low=1.-smoothstep(.025,.36,luma);
+        float rich=smoothstep(.03,.24,max(max(rgb.r,rgb.b),rgb.g)-min(min(rgb.r,rgb.b),rgb.g));
+        vec3 col=max(vec3(0.),mix(vec3(luma),rgb,1.028+.081*rich));
+        col*=mix(vec3(1.055,1.,.94),vec3(.656,.81,.953),low*(1.-.72*rich));
+        col*=film.y*(.73+.33*smoothstep(.025,.29,luma)+.18*rich);
+        col+=vec3(.001,.002,.0035)*low;
+        vec3 hi=max(col-.64,vec3(0.));
+        col=min(col,vec3(.64))+hi/(1.+hi*.95);
+        return col;
+      }
+`
+
 // Screen-space lens pass. Only the periphery streaks with speed. The car
 // and distant traffic stay sharp, including on narrow phone displays.
 export function makeLens(renderer,profile){
@@ -21,6 +101,8 @@ export function makeLens(renderer,profile){
     velocity:{value:0},
     bank:{value:0},
     daylight:{value:1},
+    radius:{value:.01},
+    film:{value:new T.Vector4()},
     centre:{value:new T.Vector2()},
     focus:{value:new T.Vector4()},
     resolution:{value:dimensions},
@@ -35,18 +117,18 @@ export function makeLens(renderer,profile){
       varying float visibility;
       uniform sampler2D frame;
       uniform vec2 sun;
-      uniform float aspect,daylight;
+      uniform float aspect,daylight,radius;
       void main(){
         // Estimate the exposed part of the solar disc once per screen corner.
         float exposed=0.;
-        for(int i=0;i<12;i++){
+        for(int i=0;i<20;i++){
           float a=float(i)*2.39996;
-          vec2 offset=vec2(cos(a)/aspect,sin(a))*.004*sqrt(float(i));
-          vec3 sampleCol=texture2D(frame,sun+offset).rgb;
-          exposed+=smoothstep(.59,.94,dot(sampleCol,vec3(.46,.45,.09)));
+          vec2 offset=vec2(cos(a)/aspect,sin(a))*radius*sqrt((float(i)+.5)*.05);
+          vec4 disc=texture2D(frame,sun+offset);
+          exposed+=step(.50,disc.a)*clamp((1.-disc.a)/.44,0.,1.);
         }
         vec2 clip=abs(sun-.5);
-        visibility=daylight*exposed/12.*(1.-smoothstep(.48,.53,max(clip.x,clip.y)));
+        visibility=daylight*smoothstep(.03,.93,exposed/20.)*(1.-smoothstep(.467,.512,max(clip.x,clip.y)));
         st=uv;
         gl_Position=vec4(position.xy,0.,1.);
       }
@@ -59,7 +141,8 @@ export function makeLens(renderer,profile){
       uniform float aspect,velocity,bank;
       uniform int taps;
       uniform vec2 centre,resolution;
-      uniform vec4 focus;
+      uniform vec4 focus,film;
+      ${filmGLSL}
       void main(){
         vec4 pixel=texture2D(frame,st);
         vec3 col=pixel.rgb;
@@ -103,22 +186,11 @@ export function makeLens(renderer,profile){
           col=mix(col,tint,weight*.59);
           col+=max(vec3(0.),tint-.31)*weight*.4;
         }
-        float luma=dot(col,vec3(.2126,.7152,.0722));
-        col=mix(vec3(luma),col,1.095);
-        col=max(vec3(.0),col*1.07-vec3(.010,.008,.004));
-        vec2 delta=(st-sun)*vec2(aspect,1.);
-        float d=length(delta);
-        float glare=.18*exp(-5.4*d)+.71*exp(-28.*d);
-        float angle=atan(delta.y,delta.x);
-        float ray=pow(abs(cos(angle*5.+.4)),29.)*exp(-16.*d);
-        vec2 ghost=(st-.5+(sun-.5)*.57)*vec2(aspect,1.);
-        float iris=length(ghost);
-        float streak=exp(-abs(delta.y)*175.-abs(delta.x)*8.);
-        col+=vec3(1.,.48,.142)*(glare+ray*.36+streak*.073)*visibility;
-        col+=vec3(1.,.78,.44)*exp(-58.*d)*visibility;
-        col+=vec3(.018,.021,.014)*(1.-smoothstep(.033,.039,iris))*visibility;
-        col+=vec3(.073,.029,.012)*exp(-55.*length(ghost+.13*(sun-.5)))*visibility;
-        col*=1.-.27*dot(st-.5,st-.5);
+        col=grade(col);
+        if(visibility>.001)col+=optics(st)*visibility;
+        vec2 edge=st-.5;
+        float vignette=smoothstep(.055,.54,dot(edge,edge));
+        col*=1.-(.31-.06*film.w)*vignette;
         gl_FragColor=vec4(col,1.);
         #include <colorspace_fragment>
       }
@@ -148,9 +220,9 @@ export function makeLens(renderer,profile){
       const skyline=T.MathUtils.lerp(Math.atan(shore),-alignment.elevation,1-T.MathUtils.smoothstep(z,90,200))
       uniforms.bank.value=.5+.5*Math.tan(skyline-view.rotation.x)/fov
     }else uniforms.bank.value=.5+.5*Math.tan(angle)/fov
-    const y=Math.tan(angle+Math.atan(alignment.sunY??.156))
-    const x=Math.tan(alignment.sunX-alignment.heading+view.rotation.y)*(Math.cos(angle)+y*Math.sin(angle))
-    uniforms.sun.value.set(.5+.5*x/(fov*view.aspect),.5+.5*y/fov)
+    projectSun(uniforms.sun.value,alignment,view)
+    uniforms.radius.value=.0058/fov
+    filmSettings(uniforms.film.value,coast,weather,profile)
     uniforms.aspect.value=view.aspect
     const strength=profile.compact ? .59 : mobile ? .83 : 1
     const exposure=T.MathUtils.clamp((speed-105)/360,0,1)

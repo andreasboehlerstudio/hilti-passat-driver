@@ -26,6 +26,7 @@ function finishFor(hex,mid=false,cab=false){
       color:hex,side:THREE.DoubleSide,vertexColors:true,
       metalness:mid?.22:.358,roughness:mid?.39:.237,envMapIntensity:mid?1:.98,
     })
+    if(mid)mat.customProgramCacheKey=()=>'traffic-mid'
     if(mid||cab)mat.onBeforeCompile=shader=>{
       shader.vertexShader='varying float painted;\n'+shader.vertexShader.replace(
         '#include <color_vertex>',`
@@ -35,6 +36,14 @@ function finishFor(hex,mid=false,cab=false){
       shader.fragmentShader='varying float painted;\n'+shader.fragmentShader.replace(
         '#include <color_fragment>',
         'diffuseColor.rgb = painted>.5 ? diffuseColor.rgb*vColor.r : vColor.rgb;')
+      // Match the near paint, glazing and matte trailer panels within
+      // the single middle-distance draw. Keep the same specular response.
+      if(mid)shader.fragmentShader=shader.fragmentShader.replace('#include <metalnessmap_fragment>',`
+        #include <metalnessmap_fragment>
+        float pane=float(vColor.b>vColor.r*1.6 && vColor.b<.115);
+        roughnessFactor=mix(mix(.68,.16,pane),.256,painted);
+        metalnessFactor=mix(mix(.14,.32,pane),.35,painted);
+      `)
     }
     pool.set(hex,mat)
   }

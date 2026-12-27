@@ -30,6 +30,8 @@ svg{width:1.35em;height:1.35em;fill:none;stroke:currentColor;stroke-width:1.9;st
   background:linear-gradient(90deg,rgba(7,7,10,.79),rgba(8,9,13,.4) 31%,transparent 55%),
     linear-gradient(0deg,#070709bc,transparent 23%),url(/menu.webp) center 55% / cover no-repeat;
 }
+#cover::after{content:'';position:absolute;inset:0;pointer-events:none;
+  background:radial-gradient(ellipse at 60% 43%,transparent 34%,#08172a38 90%),linear-gradient(180deg,#07132933,transparent 35%,transparent 74%,#060b1690)}
 body:not([data-screen="intro"]) #intro,body:not([data-screen="menu"]) #menu,body:not([data-screen="play"]) #hud,
 body:not([data-screen="play"]) #pauseGame,body:not(:is([data-screen="play"],[data-screen="menu"])) #tools{display:none}
 body:is([data-screen="play"],[data-screen="paused"],[data-screen="crash"],[data-screen="end"]) #world{visibility:visible}

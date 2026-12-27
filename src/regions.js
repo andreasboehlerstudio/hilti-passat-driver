@@ -51,13 +51,13 @@ const design=[
 ]
 // Parameters are kept in linear RGB except the road pass, which works in sRGB.
 const lights={
-  gold:[0xf8c98b,0x7794bc,0xc5ac90,0xffdfae,.145,1,.04],
+  gold:[0xffb873,0x456087,0xc29979,0xffd49c,.133,1,.07],
   day:[0xbfe2f5,0x367ac4,0xbad2de,0xfff3d9,.318,1.08,.05],
   noon:[0xffefd0,0x428dd2,0xdac6a0,0xffebc3,.365,1.14,.08],
   ice:[0xe7efff,0x658fc3,0xc0cfeb,0xe4efff,.212,.87,.10],
   lake:[0xffe6c6,0x43a0cf,0xb1cad0,0xffe8c0,.185,1,.05],
-  rose:[0xffac80,0x725688,0xcd9489,0xffc694,.087,.77,.18],
-  after:[0xef8771,0x192f68,0x736886,0xdfacf8,.021,.46,.86],
+  rose:[0xff946b,0x544979,0xc78984,0xffbc8a,.095,.8,.21],
+  after:[0xea7560,0x132959,0x625e80,0xe7b3e3,.021,.49,.86],
 }
 const profiles=new Map()
 for(const [city,type,time,title,density,bearing,ridge,leaves,sea=0x508090] of design){

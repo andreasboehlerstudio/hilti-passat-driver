@@ -57,6 +57,7 @@ export function terrainSky(scene, image) {
       uniform vec3 zenith, horizon, lightTone;
       uniform vec2 fov;
 
+      float discMask=0.;
       // Sample in viewing angles so lane changes never pull the sky with them.
       vec3 atmosphere(vec2 dir) {
         float level=max(0.,dir.y);
@@ -66,7 +67,7 @@ export function terrainSky(scene, image) {
         float sunBand=exp(-9.*abs(level-sunY));
         float evening=1.-smoothstep(.06,.29,sunY);
         vec3 air=mix(horizon,zenith,sky);
-        air+=vec3(.17,.032,.016)*sunBand*evening;
+        air+=vec3(.19,.035,.012)*sunBand*evening;
         // The tracking camera can see past either edge of the panorama.
         // Fold its horizontal coordinate instead of stretching one column.
         float azimuth=1.-abs(1.-mod(.5+dir.x*.488,2.));
@@ -74,6 +75,10 @@ export function terrainSky(scene, image) {
         // Keep the foothills and the region's photographed sky.
         vec3 photo=texture2D(panorama,uv).rgb;
         air=mix(air,photo,skyBase*.66);
+        // A cooler upper sky and a warm, low horizon leave separation
+        // between the ridgeline and the direct light behind it.
+        float high=smoothstep(.075,.39,level);
+        air=mix(air,air*vec3(.27,.44,.60)+.14*zenith,high*(.52+.48*evening));
         float hill=1.-smoothstep(.038,.133,dir.y*.104/landHeight);
         vec3 ground=texture2D(panorama,vec2(uv.x,.082+dir.y*1.56*clamp(.104/landHeight,.74,8.))).rgb;
         ground=mix(ground,ground*vec3(.29,.32,.61),dusk)+.068*horizon;
@@ -87,18 +92,20 @@ export function terrainSky(scene, image) {
         float detail=texture2D(field,q*3.47+vec2(.21,.45)).r;
         float nearside=texture2D(field,q+vec2(.012*(dir.x-sunX),-.022)).r;
         float layer=broad+.28*(detail-.5)+.1*(upper-.5);
-        float shape=smoothstep(.515,.695,layer+.14*cloud);
+        float shape=smoothstep(.498,.695,layer+.14*cloud);
         float wisps=smoothstep(.47,.85,upper)*smoothstep(.04,.31,level);
         float cover=smoothstep(.008,.066,level)*(.86*shape+.42*wisps*(1.-shape));
         float edge=clamp(.57+2.2*(broad-nearside)+.46*(detail-.5)-.38*shape,.0,1.);
-        vec3 ambient=mix(air*.79+vec3(.075,.085,.12),vec3(.086,.058,.132),dusk);
+        vec3 ambient=mix(air*vec3(.41,.52,.65)+vec3(.035,.05,.074),vec3(.062,.052,.123),dusk);
         vec3 bright=mix(vec3(1.03,1.,.945),vec3(1.2,.56,.27),evening);
         bright=mix(bright,vec3(.82,.225,.124),dusk);
-        vec3 cloudLight=mix(ambient,bright,edge*(.66+.34*sunBand));
+        vec3 cloudLight=mix(ambient,bright,edge*edge*(.52+.48*sunBand));
         cloudLight+=sunHaze*.46*lightTone*(1.-shape*.6);
         vec3 col=mix(air,cloudLight,cover);
         col+=lightTone*(.26*sunHaze+.89*exp(-26.*distanceToSun))*(1.-.56*cover);
-        col+=vec3(1.,.97,.83)*(1.-smoothstep(.010,.012,distanceToSun))*(1.-.64*cover);
+        float disc=1.-smoothstep(.010,.012,distanceToSun);
+        discMask=(1.-smoothstep(.011,.015,distanceToSun))*(1.-.75*cover)*(1.-hill);
+        col+=vec3(1.,.92,.68)*disc*(1.-.64*cover);
         col=mix(col,ground,hill*(1.-.43*sunHaze));
         if(cloud>.001){
           float luma=dot(ground,vec3(.25,.65,.1));
@@ -119,7 +126,7 @@ export function terrainSky(scene, image) {
         vec2 dir = vec2(atan(ray.x,forward)+heading,(ray.y*cos(pitch)-sin(pitch))/forward);
         // Nearly all pixels below this are covered by the road and verge.
         vec3 col=dir.y<-.062?horizon*.32:atmosphere(dir);
-        gl_FragColor=vec4(col,1.);
+        gl_FragColor=vec4(col,1.-.44*discMask);
         #include <colorspace_fragment>
       }`, depthTest:false, depthWrite:false,
   })

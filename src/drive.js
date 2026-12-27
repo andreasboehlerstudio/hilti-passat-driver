@@ -102,7 +102,17 @@ export function shadowMaker(scene){
   // During a drive the contact and sun shadows share two draws for all cars.
   if(scene){
     const layers=[contact,cast].map((material,i)=>{
-      const batch=new T.InstancedMesh(plane,material,256)
+      // Changing visibility should not leave a dark contact patch behind
+      // or make a long cast shadow appear in a single frame on the road.
+      const surface=i?plane.clone():plane
+      surface.setAttribute('shadowWeight',new T.InstancedBufferAttribute(new Float32Array(256),1).setUsage(T.DynamicDrawUsage))
+      material.onBeforeCompile=shader=>{
+        shader.vertexShader='attribute float shadowWeight; varying float strength;\n'+shader.vertexShader.replace(
+          '#include <begin_vertex>','#include <begin_vertex>\nstrength=shadowWeight;')
+        shader.fragmentShader='varying float strength;\n'+shader.fragmentShader.replace(
+          '#include <map_fragment>','#include <map_fragment>\ndiffuseColor.a*=strength;')
+      }
+      const batch=new T.InstancedMesh(surface,material,256)
       batch.count=0
       batch.renderOrder=i?1:2
       batch.frustumCulled=false
@@ -139,10 +149,15 @@ export function shadowMaker(scene){
             -wz*slope,-zz*slope,1,y+.027-offset*dz*slope,
             wz,zz,0,z+offset*dz,
             0,0,0,1)
+          const weight=i?1-T.MathUtils.smoothstep(-z,168,210):group.userData.horizonWeight??1
+          batch.geometry.attributes.shadowWeight.setX(batch.count,weight)
           batch.setMatrixAt(batch.count++,matrix)
         }
       }
-      for(const batch of layers)batch.instanceMatrix.needsUpdate=true
+      for(const batch of layers){
+        batch.instanceMatrix.needsUpdate=true
+        batch.geometry.attributes.shadowWeight.needsUpdate=true
+      }
     }
     return register
   }
@@ -161,7 +176,7 @@ export function shadowMaker(scene){
   }
 }
 
-function vehicles(scene, addShadow,profile) {
+function vehicles(scene,addShadow,profile,headlamps) {
   const distant=distantTraffic(scene)
   // Traffic is repeated many times per frame. In Auto use the light
   // meshes on phones without reducing the player car or canvas resolution.
@@ -199,12 +214,12 @@ function vehicles(scene, addShadow,profile) {
     model.visible=false
     available.get(model.name).push(model)
   }
-  function place(frame,obj,x,z,turn){
+  function place(frame,obj,x,z,turn,oncoming=false){
     obj.position.set(frame.x(z)+x,frame.y(z),-z)
     obj.rotation.set((frame.y(z+1)-frame.y(z-1))*.5,turn,0)
     const compact=lightweight()
     selectTrafficDetail(obj,compact)
-    distant.place(obj,z,compact)
+    distant.place(obj,z,compact,oncoming)
   }
   return (frame,run)=>{
     distant.reset()
@@ -235,6 +250,7 @@ function vehicles(scene, addShadow,profile) {
     }
     // A slot wraps only behind the camera. Give it a new model before it
     // comes over the horizon instead of recycling the same 16 vehicles.
+    let lights=0
     for(let i=0;i<oncoming.length;i++){
       const z= (504 + 31.5*i+28-(run.distance+run.tick*.52)%504)%504-13
       if(z>=330){
@@ -245,8 +261,13 @@ function vehicles(scene, addShadow,profile) {
       const truck=i%6===5
       const obj=oncoming[i]??=take(opposite(truck?'truck':'car'),truck?2.55:1.86,truck?16.4:4.6)
       const x=truck?-14:i%3===0?-6.5:-10.25
-      place(frame,obj,x,z,Math.PI-frame.yaw(z))
+      place(frame,obj,x,z,Math.PI-frame.yaw(z),true)
+      // The visible bumper is nearer than the vehicle origin. Three
+      // slots cover all oncoming lamps within the 82 m reflection band.
+      const bumper=z-(truck?8.21:2.31)
+      if(bumper>0&&bumper<82&&lights<headlamps.length)headlamps[lights++].set(x,bumper,truck?.91:.68)
     }
+    while(lights<headlamps.length)headlamps[lights++].set(0,-100,0)
     distant.flush()
   }
 }
@@ -300,11 +321,12 @@ export async function createDrive(canvas,mode='auto') {
     player.visible=true
   }
   switchCar(body)
-  const road=buildRoad(scene,gravel,wood)
+  const headlamps=Array.from({length:3},()=>new T.Vector3(0,-100,0))
+  const road=buildRoad(scene,gravel,wood,headlamps)
   const scenery=landscape(scene,valley,trees,grove,profile)
   const props=createRouteProps(scene,profile)
   const reflectTraffic=trafficReflections(trees,valley)
-  const cars=vehicles(scene,addShadow,profile)
+  const cars=vehicles(scene,addShadow,profile,headlamps)
   let stageStart=0
   let resolution=adaptiveResolution(profile)
   function resize(){
@@ -345,7 +367,7 @@ export async function createDrive(canvas,mode='auto') {
     const lightLevel=region.brightness
     sun.intensity=(.22+3.83*direct)*(1-.992*overcast)*lightLevel
     hemi.intensity=.79+daylight*.64+.25*overcast+.43*sky.snow
-    hemi.color.setRGB(.91-.24*overcast,.90-.11*overcast,1).lerp(region.zenith,.29+.3*region.dusk)
+    hemi.color.setRGB(.73-.17*overcast,.83-.07*overcast,1).lerp(region.zenith,.24+.31*region.dusk)
     hemi.intensity*=.68+.37*lightLevel
     bounce.intensity=(.43+.39*direct)*(1-.64*overcast)
     scene.environmentIntensity=(.51+.29*daylight)*(1-.45*overcast+.18*sky.snow)
@@ -372,7 +394,7 @@ export async function createDrive(canvas,mode='auto') {
     }
     scenery(frame,camera)
     props(frame,run)
-    lens(scene,camera,frame,shot ? 0 : run.speed,player,1-overcast)
+    lens(scene,camera,frame,shot ? 0 : run.speed,player,(1-overcast)*daylight)
     return sky
   }
   draw.setStage=start=>{stageStart=start}

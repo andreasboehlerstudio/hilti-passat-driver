@@ -37,10 +37,11 @@ function grainMap() {
   return map
 }
 
-function roadSurface(gravel) {
+function roadSurface(gravel,headlamps) {
   return new T.ShaderMaterial({
     uniforms: {
       tide:{value:0},coastShift:{value:0},coast:{value:new T.Color()},sunAngle:{value:0},hot:{value:0},dusk:{value:0},lightLevel:{value:1},shade:{value:1},pasture:{value:0},haze:{value:new T.Color()},
+      headlamps:{value:headlamps},
       wet:{value:0},cloud:{value:0},snow:{value:0},rear:{value:Array.from({length:4},()=>new T.Vector2())},
       aggregate:{value:gravel}, bridge:{value:0}, gantry:{value:0}, grain: {value:grainMap()}, travel: {value:0}, playerX: {value:0}, flash: {value:0},
     },
@@ -60,6 +61,7 @@ function roadSurface(gravel) {
       varying float water;
       uniform vec3 coast,haze;
       uniform vec2 rear[4];
+      uniform vec3 headlamps[3];
       uniform float travel, playerX, flash;
       varying vec2 road;
       float noiseAt(vec2 p) { return texture2D(grain, p).r - .5; }
@@ -107,7 +109,11 @@ function roadSurface(gravel) {
         base += vec3(.031,.035,.041)*tire*smoothstep(3.,39.,z)*(1.-cloud);
         base -= .029*smoothstep(.04,.31,wear+.30*dust)*smoothstep(.19,.62,abs(stripe));
         base += (.054+.028*fine)*smoothstep(8.,210.,z);
-        base += vec3(.205,.143,.078) * shimmer * (.8+grit*.44)*(1.-cloud)*(1.-dusk);
+        // A narrow warm reflection follows polished aggregate and the
+        // lit wheel tracks. Preserve the cooler sky fill in shadow.
+        float glancing=shimmer*shimmer;
+        base+=vec3(.132,.106,.084)*shimmer*(.8+grit*.44)*(1.-cloud)*(1.-dusk);
+        base+=vec3(.205,.12,.046)*glancing*glancing*(.62+.48*tire+rock+.48*dust)*light*(1.-cloud)*(1.-dusk);
         base -= .07 * (1.-smoothstep(-.4,.4,distanceFromEdge));
         base -= .053*tar*line(stripe+.19+.048*fine,.017)*closeUp;
         float atDash = abs(mod(s+3.,18.)-9.);
@@ -148,11 +154,27 @@ function roadSurface(gravel) {
           wetBase+=vec3(.13,.14,.15)*(.72*rock+.30*dust+grit);
           if(asphalt>0.){
             base=mix(base,wetBase,wet*(1.-.77*paint));
-            for(int i=0;i<4;i++){
+            if(x< -3.25 && z<82.){
+              // Stretch the two lamp streaks toward the camera. Broken
+              // patches of wet aggregate carry most of the reflection.
+              for(int i=0;i<3;i++){
+                vec3 lamp=headlamps[i];
+                float dz=lamp.y-z;
+                if(dz<0. || dz>16.)continue;
+                float along=clamp(dz/max(5.,lamp.y+7.),0.,.6);
+                float dx=abs(x-mix(lamp.x,playerX,along)+fine*.14);
+                float spread=abs(dx-lamp.z*(1.-along));
+                float core=1.-smoothstep(.05,.24+.049*dz,spread);
+                float shape=(1.-smoothstep(0.,16.,dz))*(1.-smoothstep(56.,82.,lamp.y));
+                float lightPool=core*(.56+.25*pool+.24*grit)+.14*(1.-smoothstep(.1,1.9,dx));
+                base+=vec3(.75,.68,.49)*lightPool*shape*wet*smoothstep(0.,5.,lamp.y);
+              }
+            }else if(x>=-3.25)for(int i=0;i<4;i++){
               float dz=rear[i].y-z;
               float dx=abs(x-rear[i].x+(rear[i].x-playerX)*dz/max(4.,rear[i].y+7.));
               float glint=1.-smoothstep(.028,.21+.034*max(0.,dz),abs(dx-.71+.062*fine));
-              base+=vec3(.7,.058,.022)*wet*glint*step(0.,dz)*(1.-smoothstep(0.,11.,dz))*(.45+.32*grit+.18*pool);
+              float reflection=1.-smoothstep(42.,58.,rear[i].y);
+              base+=vec3(.7,.058,.022)*wet*glint*reflection*step(0.,dz)*(1.-smoothstep(0.,11.,dz))*(.45+.32*grit+.18*pool);
             }
           }
         }
@@ -167,7 +189,7 @@ function roadSurface(gravel) {
           base=mix(base,powder,snow*frost);
         }
         // Long, intermittent shadows across the surface from roadside vegetation.
-        base *= mix(vec3(.64,.721,.85),vec3(1.09,1.019,.977),mix(light,.61,cloud));
+        base *= mix(vec3(.52,.647,.806),vec3(1.04,1.,.989),mix(light,.61,cloud));
         float pier = abs(z-bridge+3.7);
         float steel = abs(z-gantry+11.);
         float shadeMask = (1.-smoothstep(4.5,5.4,pier)) + (1.-smoothstep(1.3,1.8,steel)) * smoothstep(1.,3.,x);
@@ -370,8 +392,8 @@ function delineator(left){
   return geo
 }
 
-export function buildRoad(scene,gravel,wood) {
-  const surface=roadSurface(gravel)
+export function buildRoad(scene,gravel,wood,headlamps=Array.from({length:3},()=>new T.Vector3(0,-100,0))) {
+  const surface=roadSurface(gravel,headlamps)
   const banks=[-1,1].map(side=>verge(scene,side,wood,surface.uniforms))
   const road = strip(scene,[[-400,3.1],[-86,1.8],[-22,-.12],[-19.1,0],[-18,0],[12,0],[12.68,0],[16,.12],[18,.28],[65,3.3],[400,4.2]],surface)
   const metal=crashBarrier(surface.uniforms)
