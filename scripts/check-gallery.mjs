@@ -5,25 +5,38 @@ const browser=await (useWebkit?webkit:chromium).launch({
   executablePath:(useWebkit?process.env.WEBKIT_PATH:process.env.CHROMIUM_PATH)||undefined,
   args:useWebkit?[]:['--enable-unsafe-swiftshader']
 })
+let dev
 try{
+  let origin='http://127.0.0.1:5187/'
+  if(process.argv.includes('--serve')){
+    const {createServer}=await import('vite')
+    dev=await createServer({server:{host:'127.0.0.1',port:5195,hmr:false},logLevel:'error'})
+    await dev.listen()
+    origin=dev.resolvedUrls.local[0]
+  }
   const page=await browser.newPage({viewport:mobile?{width:390,height:844}:{width:1280,height:720},hasTouch:mobile,deviceScaleFactor:1})
   const errors=[]
   // Native players can bypass Playwright's HTTP interception. Observe actual
   // playback, including the fallback used on Windows WebKit without Web Audio.
   await page.addInitScript(()=>{
     window.heardVoice=''
+    window.voiceEvents=[]
+    const heard=value=>{
+      window.heardVoice=value
+      window.voiceEvents.push({screen:document.body.dataset.screen,value})
+    }
     if(window.AudioContext||window.webkitAudioContext){
       const start=AudioBufferSourceNode.prototype.start
       AudioBufferSourceNode.prototype.start=function(...args){
         start.apply(this,args)
-        if(this.buffer?.numberOfChannels===1&&this.buffer.duration>2&&this.buffer.duration<4)
-          window.heardVoice='Web Audio '+this.buffer.duration
+        if(this.buffer?.numberOfChannels===1&&this.buffer.duration>.8&&this.buffer.duration<6)
+          heard('Web Audio '+this.buffer.duration)
       }
     }else{
       const play=HTMLMediaElement.prototype.play
       HTMLMediaElement.prototype.play=function(...args){
         this.addEventListener('playing',()=>{
-          if(this.src.includes('/voice/'))window.heardVoice=this.src
+          if(this.src.includes('/voice/'))heard(this.src)
         },{once:true})
         return play.apply(this,args)
       }
@@ -34,7 +47,7 @@ try{
   const shot=name=>page.screenshot({animations:'disabled',path:'qa/map-'+(mobile?'mobile-':'')+name+'.png'})
   page.setDefaultTimeout(16000)
   await page.route('**/@vite/client*',r=>r.fulfill({contentType:'text/javascript',body:''}))
-  await page.goto('http://127.0.0.1:5187/')
+  await page.goto(origin)
   await page.locator('#menu').waitFor()
   await page.evaluate(()=>document.fonts.ready)
   await shot('menu')
@@ -152,7 +165,36 @@ try{
     await page.waitForFunction(()=>document.querySelector('#world').height>document.querySelector('#world').width)
     await shot('portrait')
   }
-  await page.waitForFunction(()=>window.heardVoice!=='',null,{timeout:5000})
-  console.log('Voice playback:',await page.evaluate(()=>window.heardVoice))
+  if(await page.evaluate(()=>window.heardVoice))throw Error('Driver spoke while driving')
+  await page.locator('#result').waitFor({timeout:75000})
+  const line=await page.locator('#driverRemark').textContent()
+  if(!line||line.length<10)throw Error('Missing result caption')
+  await page.waitForFunction(()=>window.heardVoice!=='',null,{timeout:10000})
+  await shot('result')
+  const replay=page.locator('#hearAgain')
+  await page.evaluate(()=>{window.heardVoice=''})
+  if(mobile)await replay.tap()
+  else await replay.click()
+  await page.waitForFunction(()=>window.heardVoice!=='',null,{timeout:8000})
+  if(await page.locator('#driverRemark').textContent()!==line)throw Error('Replay changed caption')
+  if(mobile){
+    for(const [width,height,name] of [[320,568,'result-small'],[568,320,'result-narrow'],[667,375,'result-wide']]){
+      await page.setViewportSize({width,height})
+      await shot(name)
+      const clipping=await page.locator('#overlay .panel').evaluate(panel=>{
+        const area=panel.getBoundingClientRect()
+        return ['driverRemark','hearAgain','confirm','home','numbers','scoreForm'].filter(id=>{
+          const rect=document.getElementById(id).getBoundingClientRect()
+          return !rect.height||rect.top<area.top-1||rect.bottom>area.bottom+1||
+            rect.left<area.left-1||rect.right>area.right+1
+        })
+      })
+      if(clipping.length)throw Error('Result clipped at '+width+'×'+height+': '+clipping.join(', '))
+    }
+  }
+  const voices=await page.evaluate(()=>window.voiceEvents)
+  console.log('Voice playback:',voices)
+  if(voices.length!==2||voices.some(v=>v.screen!=='end'||v.value!==voices[0].value))throw Error('Expected exactly one score line and one matching replay')
+
   if(errors.length)process.exitCode=1
-}finally{await browser.close()}
+}finally{await browser.close();await dev?.close()}

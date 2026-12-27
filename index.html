@@ -35,7 +35,7 @@
   <div id="intro"><img src="./studio.svg" alt="Andreas Boehler Studio"></div>
   <div id="tools">
     <button class="icon" id="graphics" aria-label="Grafik einstellen" title="Grafik einstellen"><svg><use href="#tune"/></svg></button>
-    <button class="icon" id="voice" aria-label="Beifahrersprüche" title="Sprüche ausschalten" aria-pressed="true"><svg viewBox="0 0 24 24"><use href="#speak"/><path d="M3 2 21 22"/></svg></button>
+    <button class="icon" id="voice" aria-label="Sprüche beim Ergebnis" title="Sprüche ausschalten" aria-pressed="true"><svg viewBox="0 0 24 24"><use href="#speak"/><path d="M3 2 21 22"/></svg></button>
     <span id="voiceStatus" role="status"></span>
     <button class="icon" id="sound" aria-label="Ton ausschalten"><svg><use href="#volume"/></svg></button>
     <button class="icon" id="fullscreen" aria-label="Vollbild"><svg><use href="#full"/></svg></button>
@@ -173,6 +173,12 @@
         <small id="scoreLabel">Punkte</small>
         <strong id="result"></strong>
         <div id="numbers"></div>
+        <div id="verdict" hidden>
+          <div><small>Außendienst <span id="patience"></span></small>
+            <div id="driverRemark"></div>
+          </div>
+          <button type="button" id="hearAgain" title="Spruch nochmal hören" aria-label="Spruch nochmal hören"><svg><use href="#volume"/></svg></button>
+        </div>
         <form id="scoreForm">
           <label for="nickname">Spitzname für die Rangliste</label>
           <div class="action-row">

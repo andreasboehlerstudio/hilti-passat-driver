@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { routeAt } from './route.js'
 
 // Screen-space lens pass. Only the periphery streaks with speed. The car
 // and distant traffic stay sharp, including on narrow phone displays.
@@ -18,6 +19,7 @@ export function makeLens(renderer,profile){
     sun:{value:new T.Vector2()},
     aspect:{value:1},
     velocity:{value:0},
+    bank:{value:0},
     daylight:{value:1},
     centre:{value:new T.Vector2()},
     focus:{value:new T.Vector4()},
@@ -54,12 +56,13 @@ export function makeLens(renderer,profile){
       uniform sampler2D frame;
       uniform vec2 sun;
       varying float visibility;
-      uniform float aspect,velocity;
+      uniform float aspect,velocity,bank;
       uniform int taps;
       uniform vec2 centre,resolution;
       uniform vec4 focus;
       void main(){
-        vec3 col=texture2D(frame,st).rgb;
+        vec4 pixel=texture2D(frame,st);
+        vec3 col=pixel.rgb;
         if(velocity>0.){
           // Approximate optical flow from forward motion. Nearby shoulders
           // and tarmac cross the frame fastest, distant vehicles stay clear.
@@ -85,6 +88,20 @@ export function makeLens(renderer,profile){
             }
             col/=weight;
           }
+        }
+        // Refract the visible skyline in short, broken bands. Only the road
+        // shader marks exposed water, so traffic and guardrails stay sharp.
+        if(pixel.a<.49){
+          float depth=bank-st.y;
+          float swell=pixel.a-.25;
+          float weight=smoothstep(-.006,.019,depth)*(1.-smoothstep(.108,.29,depth));
+          vec2 ripple=vec2(swell*.053/aspect,swell*.18)*(.42+6.*abs(depth));
+          vec2 mirror=vec2(st.x,bank+depth*.91)+ripple;
+          vec3 reflection=texture2D(frame,mirror).rgb;
+          vec3 highlight=texture2D(frame,mirror+vec2(.002/aspect,.005)).rgb;
+          vec3 tint=(reflection*.71+highlight*.29)*vec3(.87,.87,.96);
+          col=mix(col,tint,weight*.59);
+          col+=max(vec3(0.),tint-.31)*weight*.4;
         }
         float luma=dot(col,vec3(.2126,.7152,.0722));
         col=mix(vec3(luma),col,1.095);
@@ -123,6 +140,14 @@ export function makeLens(renderer,profile){
     uniforms.taps.value=profile.compact ? 4 : mobile ? (ultra?8:5) : (ultra?12:9)
     const fov=Math.tan(view.fov*Math.PI/360)
     const angle=-view.rotation.x-alignment.elevation
+    const coast=scene.userData.region
+    if(coast.waterLeft||coast.waterRight){
+      const z=routeAt(alignment.distance).remaining
+      const range=T.MathUtils.clamp(z,100,460)
+      const shore=(alignment.y(range)-view.position.y-.72)/(range+view.position.z)
+      const skyline=T.MathUtils.lerp(Math.atan(shore),-alignment.elevation,1-T.MathUtils.smoothstep(z,90,200))
+      uniforms.bank.value=.5+.5*Math.tan(skyline-view.rotation.x)/fov
+    }else uniforms.bank.value=.5+.5*Math.tan(angle)/fov
     const y=Math.tan(angle+Math.atan(alignment.sunY??.156))
     const x=Math.tan(alignment.sunX-alignment.heading+view.rotation.y)*(Math.cos(angle)+y*Math.sin(angle))
     uniforms.sun.value.set(.5+.5*x/(fov*view.aspect),.5+.5*y/fov)

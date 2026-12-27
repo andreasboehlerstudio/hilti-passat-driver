@@ -1,0 +1,45 @@
+@import '@fontsource/barlow/latin-500.css';
+@import '@fontsource/barlow/latin-700.css';
+@import '@fontsource/barlow-condensed/latin-900-italic.css';
+*{box-sizing:border-box}
+body{margin:0;overflow:hidden;background:#d8dee5;color:#111419;font:500 15px Barlow,Arial,sans-serif;user-select:none;-webkit-tap-highlight-color:transparent}
+canvas{display:block;width:100vw;height:100dvh;touch-action:none;cursor:grab}
+canvas:active{cursor:grabbing}
+header,footer{position:fixed;left:0;right:0;padding:clamp(16px,4dvh,40px) max(env(safe-area-inset-left),4vw) clamp(16px,4dvh,40px);display:flex;align-items:center;justify-content:space-between;pointer-events:none}
+header{top:env(safe-area-inset-top)}
+footer{bottom:env(safe-area-inset-bottom);display:grid;grid-template-columns:1fr auto 1fr}
+h1,strong{font:italic 900 clamp(24px,3vw,48px)/.93 'Barlow Condensed',Impact,sans-serif;text-transform:uppercase;letter-spacing:-.02em}
+h1,footer div,a,nav{display:flex;align-items:center;margin:0;gap:10px}
+h1 img{width:3.38em}
+strong{font-size:clamp(21px,2.1vw,33px)}
+footer div span{font-size:12px;letter-spacing:.08em;border:1px solid #11141980;padding:2px 6px;font-weight:700}
+aside{text-align:right;font-size:14px;line-height:1.35}
+aside span{display:block}
+nav{background:#12161cef;padding:5px;gap:1px;box-shadow:0 6px 21px #2227;pointer-events:auto}
+button,a{padding:0 20px;min-height:44px;background:transparent;border:0;color:white;font:700 15px Barlow,Arial,sans-serif;cursor:pointer;pointer-events:auto}
+a{background:#16191e;text-decoration:none}
+a svg{stroke:currentColor;fill:none;stroke-width:2.4;width:19px;height:19px}
+button:hover{background:#383b42}
+button[aria-pressed=true],a:hover{background:#d2051e}
+button:focus-visible,a:focus-visible{outline:2px solid white;outline-offset:-3px}
+p{position:fixed;left:6%;right:6%;top:46%;text-align:center;pointer-events:none}
+@media(max-width:1020px){
+  footer{display:flex;justify-content:center;flex-direction:column;gap:12px}
+  aside{display:none}
+}
+@media(max-width:620px){
+  nav{padding:4px;width:min(96vw,405px);justify-content:center}
+  button{font-size:14px;flex:auto;padding:0 5px}
+  h1{font-size:clamp(18px,5.55vw,26px);gap:5px}
+  a{font-size:13px;padding:0 10px;gap:4px;min-height:40px}
+}
+@media(max-width:620px) and (min-height:570px){
+  aside{display:block;text-align:center;font-size:13px;font-weight:500;opacity:.72}
+  aside span{display:none}
+}
+@media(max-height:500px){
+  footer div{display:none}
+  header,footer{padding-block:7px}
+  nav{padding:3px}
+  button,a{min-height:36px;font-size:13px;padding:0 13px}
+}

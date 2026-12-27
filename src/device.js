@@ -18,7 +18,7 @@ export function graphicsProfile(mode = 'auto') {
   const maxPixels = ultra ? (handheld ? 3300000 : 8300000)
     : compact ? 1150000 : handheld ? 2400000 : 5200000
   return {
-    mode, compact, maxPixels,
+    mode, handheld, compact, maxPixels,
     pixelRatio: Math.min(ultra ? Math.max(devicePixelRatio,1.25) : devicePixelRatio,
       compact ? 1.5 : handheld ? 3 : 2),
     samples: ultra ? 4 : compact ? 0 : 2,

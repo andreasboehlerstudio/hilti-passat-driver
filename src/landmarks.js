@@ -43,7 +43,8 @@ function placement(index,station,bounds){
 }
 
 function architecture(){
-  const mat=new T.MeshLambertMaterial({vertexColors:true,side:T.DoubleSide})
+  const mat=new T.MeshLambertMaterial({vertexColors:true,side:T.DoubleSide,transparent:true})
+  mat.forceSinglePass=true
   // Give distant stonework more contrast than the residential skyline.
   // Fade by actual depth, never by growing or turning the mesh.
   mat.onBeforeCompile=shader=>{
@@ -58,8 +59,7 @@ function architecture(){
           float distanceFog = vFogDepth * fogDensity * .54;
           float haze = 1.-exp(-distanceFog*distanceFog);
           gl_FragColor.rgb=mix(gl_FragColor.rgb,fogColor,haze);
-          float dissolve = smoothstep(669.,852.,vFogDepth);
-          if(dissolve>0. && fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))<dissolve)discard;
+          gl_FragColor.a*=1.-smoothstep(629.,852.,vFogDepth);
         #endif
       `)
   }
@@ -75,6 +75,7 @@ export function approachModel(scene,profile){
   const plinth=new T.Mesh(new T.BoxGeometry(),new T.MeshLambertMaterial({color:0x73685e}))
   const rim=new T.Mesh(plinth.geometry,new T.MeshLambertMaterial({color:0xcbc1aa}))
   const building=new T.Mesh(new T.BufferGeometry(),architecture())
+  building.renderOrder=-46
   site.add(plinth,rim,building)
   root.add(site)
   scene.add(root)

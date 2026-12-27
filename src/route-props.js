@@ -24,39 +24,102 @@ function finishes(snow,dusk) {
       attribute float finish;
       varying vec3 localMetres;
       varying vec3 localFace;
+      varying vec3 span;
       varying float surfaceKind;
     `+shader.vertexShader.replace('#include <begin_vertex>',`
       #include <begin_vertex>
-      localMetres=position*vec3(length(instanceMatrix[0].xyz),length(instanceMatrix[1].xyz),length(instanceMatrix[2].xyz));
+      span=vec3(length(instanceMatrix[0].xyz),length(instanceMatrix[1].xyz),length(instanceMatrix[2].xyz));
+      localMetres=position*span;
       localFace=normal;
       surfaceKind=finish;
+      // Collapse the upper pair of gable vertices under the pitched roof.
+      if(finish==9.)transformed.x*=.5-position.y;
+      // Bow sections use the shared box batch, tapering to a slim stem.
+      if(finish==11.)transformed.x*=.59-.82*position.z;
+      if(finish==8.){
+        float ragged=sin(21.*position.x+17.*position.z+11.*position.y);
+        transformed.xz*=1.+.096*ragged;
+        transformed.y+=.043*ragged;
+      }
     `)
     shader.fragmentShader=`
       varying vec3 localMetres;
       varying vec3 localFace;
+      varying vec3 span;
       varying float surfaceKind;
       uniform float routeSnow,routeDusk;
       uniform sampler2D routeStrata;
     `+shader.fragmentShader.replace('#include <color_fragment>',`
       #include <color_fragment>
       vec3 p=localMetres;
+      float kind=floor(surfaceKind+.5);
       float u=abs(localFace.x)>.6?p.z:p.x;
-      if(surfaceKind>.5 && surfaceKind<1.5 && abs(localFace.y)<.5){
-        vec2 st=vec2(u/1.82,p.y/3.35);
-        vec2 aa=clamp(fwidth(st),.002,1.);
-        vec2 panes=1.-smoothstep(vec2(.466,.365)-aa*.48,vec2(.466,.365)+aa*.48,abs(fract(st)-.5));
-        float hash=fract(52.982*fract(dot(floor(st),vec2(.06711056,.00583715))));
-        vec3 windowColor=mix(vec3(.042,.072,.089),vec3(.18,.257,.325),clamp(.53+p.y*.016+.18*hash,0.,1.));
-        if(hash>.95-.23*routeDusk) {
-          windowColor=vec3(.48,.33,.15);
-          totalEmissiveRadiance+=vec3(.95,.62,.22)*panes.x*panes.y*routeDusk;
+      float height=clamp(p.y/span.y+.5,0.,1.);
+      if(kind==1. && abs(localFace.y)<.5){
+        // Bays divide evenly into this building. A double-height podium,
+        // inset spandrels, a dark soffit and the reflection of neighbouring
+        // blocks give the window wall depth from a single draw.
+        float width=abs(localFace.x)>.6?span.z:span.x;
+        float variant=fract(span.y*.137);
+        float columns=floor(width/(1.63+.87*variant));
+        vec2 st=vec2((u/width+.5)*columns,height*floor(span.y/3.37));
+        vec2 aa=clamp(fwidth(st),.005,1.);
+        vec2 q=fract(st);
+        vec2 halfPane=vec2(.46-.1*variant,.41-.14*variant);
+        vec2 panes=1.-smoothstep(halfPane-aa*.5,halfPane+aa*.5,abs(q-.5));
+        vec2 cell=floor(st);
+        float hash=fract(52.982*fract(dot(cell,vec2(.06711056,.00583715))+variant));
+        float horizon=.32+.14*sin(floor(cell.x*.4)*24.+variant*57.);
+        float view=smoothstep(horizon-.065,horizon+.07,height);
+        vec3 sky=mix(vec3(.23,.36,.48),vec3(.14,.20,.32),routeDusk);
+        vec3 glass=mix(vec3(.04,.066,.087),sky,view)*(.63+.18*hash+.23*height);
+        float trim=1.-smoothstep(.032-aa.x*.55,.032+aa.x*.55,abs(q.x-.5));
+        float reveal=smoothstep(.86-aa.y*.5,.92+aa.y*.5,q.y);
+        float inset=panes.x*panes.y*(1.-.44*trim);
+        if(hash>.94-.22*routeDusk) {
+          glass=mix(vec3(.35,.235,.12),vec3(.58,.47,.29),fract(hash*283.));
+          totalEmissiveRadiance+=glass*1.6*inset*routeDusk;
         }
-        diffuseColor.rgb=mix(diffuseColor.rgb,windowColor,panes.x*panes.y);
-      }else if(surfaceKind>1.5 && surfaceKind<3.5){
-        float axis=surfaceKind>2.5?p.z:u;
+        diffuseColor.rgb=mix(diffuseColor.rgb,glass,inset);
+        diffuseColor.rgb*=(1.-.41*reveal)*mix(.44,1.,smoothstep(.0,.32,height));
+        diffuseColor.rgb*=.57+.43*smoothstep(.01,.65,span.y*.5-p.y);
+      }else if(kind==2. || kind==3.){
+        float axis=kind>2.5?p.z:u;
         float stripes=sin(axis*18.)*(1.-smoothstep(.06,.32,fwidth(axis)));
         diffuseColor.rgb*=.91+.14*stripes;
-      }else if(surfaceKind>4.5){
+        if(kind==3.){
+          float tile=fract(p.x*2.35);
+          float seam=smoothstep(.75,1.,tile)*(1.-smoothstep(.08,.31,fwidth(p.x)));
+          diffuseColor.rgb*=1.-.46*seam;
+        }else{
+          diffuseColor.rgb*=.62+.38*smoothstep(.0,.47,height);
+        }
+      }else if(kind==6. || kind==9.){
+        float plaster=texture2D(routeStrata,vec2(u,p.y)*.035).r;
+        float shelter=smoothstep(.52,1.,height);
+        diffuseColor.rgb*=(.86+.25*plaster)*(1.-.47*shelter);
+      }else if(kind==7.){
+        // Recessed glass on chalet windows and ship decks.
+        float extent=abs(localFace.x)>.6?span.z:span.x;
+        float window=(u+extent*.5)*floor(1.+extent*.54)/extent;
+        float frame=1.-smoothstep(.022,.069,abs(fract(window)-.5));
+        float line=frame*(1.-smoothstep(.15,.55,fwidth(window)));
+        vec3 glass=mix(vec3(.024,.042,.058),vec3(.21,.32,.41),height);
+        diffuseColor.rgb=glass*(1.-line*.68);
+        totalEmissiveRadiance+=vec3(.69,.34,.11)*routeDusk*height;
+      }else if(kind==8.){
+        vec2 leaf=vec2(p.x+p.z,p.y);
+        float grove=texture2D(routeStrata,leaf*.027).r;
+        float roots=smoothstep(.0,.66,height+.08*grove);
+        diffuseColor.rgb*=(.59+.69*grove)*(.34+.82*roots+.23*localFace.y);
+      }else if(kind==10.){
+        // A damp plinth, irregular runoff marks and wide concrete joints.
+        vec2 wall=vec2(u,p.y);
+        float stain=texture2D(routeStrata,wall*vec2(.026,.002)).r;
+        float seam=abs(fract((u+.32)/4.)-.5)*4.;
+        float crack=(1.-smoothstep(.025,.075,seam))*(1.-smoothstep(.08,.33,fwidth(u)));
+        diffuseColor.rgb*=mix(.48,.93,height)*(.83+.34*stain-.31*crack);
+      }else if(kind==5.){
         // Deformed sediment bands, vertical runoff and fine scree. Filter
         // in texture space so the far face does not shimmer at speed.
         vec2 st=vec2(p.z+.7*p.x,p.y-.08*p.z+.06*p.x);
@@ -67,11 +130,19 @@ function finishes(snow,dusk) {
         float ledge=smoothstep(.57,.84,strata+.18*(grit-.5));
         diffuseColor.rgb*=.46+.47*erosion+.32*grit+.29*strata+.23*ledge;
         diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.69,.75,.81),routeSnow*ledge*.32);
-      }else if(surfaceKind>3.5){
+      }else if(kind==4.){
         totalEmissiveRadiance+=diffuseColor.rgb*(.25+2.*routeDusk);
       }
       float top=smoothstep(.35,.91,localFace.y);
       diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.79,.86,.92),routeSnow*.84*top);
+    `).replace('#include <fog_fragment>',`
+      #ifdef USE_FOG
+        // Keep foothill rock darker than the distant ridge. Compress the
+        // haze smoothly, without a hard edge or a change to nearby stone.
+        vec3 surface=gl_FragColor.rgb;
+        #include <fog_fragment>
+        if(kind==5.)gl_FragColor.rgb=mix(surface,gl_FragColor.rgb,1./(1.+4.6*fogFactor));
+      #endif
     `)
   }
   return mat
@@ -167,14 +238,19 @@ function station(number,compact) {
     place(x,3,z,Math.sign(x)*(-.35-rand()*.39))
     const plaster=southern?pick([0xe3bd89,0xe8cda2,0xdfb683]):siding
     const roof=southern?clay:pick([0x4b3935,0x6a4536,0x423e3e])
-    block(0,-7,0,16,8,12,0x958877)
-    block(0,1,0,16,8,12,plaster)
+    block(0,-7,0,16,8,12,0x958877,box,0,10)
+    block(0,1,0,16,8,12,plaster,box,0,6)
     block(0,8.94,0,16,.75,12.12,timber)
-    for(let k=0;k<6;k++)block(0,9.5+k*.62,0,14-k*2.35,.67,11.98,southern?plaster:timber)
+    block(0,9.16,0,15.2,3.54,11.98,southern?plaster:timber,box,0,9)
+    // The true gable now meets a ridge, projecting fascia and rain gutters.
+    block(0,12.6,0,.49,.35,15.36,roof)
+    block(0,.82,0,16.35,.28,12.35,0x68594d)
     for(const dir of [-1,1]){
       block(dir*4.75,10,0,10.82,.52,15.1,roof,box,-dir*.472,3)
       block(dir*9.47,7.53,0,.25,.35,15.18,timber)
       block(dir*8.01,1,0,.18,7.96,12.18,timber)
+      beam(0,12.48,7.51,dir*9.67,7.53,7.51,.27,timber,.28)
+      block(dir*8.25,.25,5.75,.16,7.56,.16,steel,pole)
     }
     block(4,8,-2,1.1,5,1.1,plaster)
     block(4,13,-2,1.28,.34,1.28,roof)
@@ -182,11 +258,12 @@ function station(number,compact) {
     for(const f of [0,1]) {
       const y=1.65+f*3.86
       for(const wx of [-6,-3,0,3,6]){
-        block(wx,y,6.08,1.46,2.15,.19,0x233440)
+        block(wx,y,6.08,1.46,2.15,.19,0x233440,box,0,7)
+        if(!compact)block(wx,y-.12,6.18,1.83,.18,.38,0xcac1ab)
         block(wx,y,6.22,.11,2.11,.12,siding)
         if(southern)for(const d of [-1,1])block(wx+d*.99,y,6.1,.48,2.17,.19,0x41574c)
       }
-      for(const wz of [-4,0,4])block(-Math.sign(x)*8.12,y,wz,.14,2.2,1.68,graphite)
+      for(const wz of [-4,0,4])block(-Math.sign(x)*8.12,y,wz,.14,2.2,1.68,graphite,box,0,7)
     }
     if(!southern){
       for(const mx of [-7.8,-4.52,-1.5,1.5,4.52,7.8])block(mx,1,6.08,.24,7.88,.18,timber)
@@ -219,7 +296,7 @@ function station(number,compact) {
       const x=i*5-17
       if(vineyard) {
         for(const z of [-27,13,39]){
-          block(x,4.45,z,2.65,2.8,z===-27?42:19,pick([0x485a2c,0x5c692f,0x6b712e]),box,0,2)
+          block(x,4.45,z,2.65,2.8,z===-27?42:19,pick([0x485a2c,0x5c692f,0x6b712e]),box,0,8)
           for(const d of [-1,1])block(x,4,z+d*(z===-27?21:10),.28,3.68,.29,timber)
         }
       } else {
@@ -227,7 +304,7 @@ function station(number,compact) {
           const z=j*13-42+rand()*3
           const a=x+rand()
           block(a,3,z,.64,4,.78,timber,pole,rand()*.26)
-          block(a,5.6,z,5.36,3.5+rand()*1.7,5.84,pick([0x626c4c,0x586348,0x797e54]),boulder)
+          block(a,5.6,z,5.36,3.5+rand()*1.7,5.84,pick([0x626c4c,0x586348,0x797e54]),boulder,0,8)
         }
       }
     }
@@ -235,14 +312,18 @@ function station(number,compact) {
       const h=12+rand()*6
       const x=-side*18.6,z=37-i*12.7
       block(x,3,z,.53,4,.5,timber,pole)
-      block(x,5,z,3.25,h,3.25,pick([0x263e2c,0x354932,0x263727]),spindle,(rand()-.5)*.097)
+      block(x,5,z,3.25,h,3.25,pick([0x263e2c,0x354932,0x263727]),spindle,(rand()-.5)*.097,8)
     }
   }
 
   // Port handling cranes stand on solid quays with an open waterside face.
   function harbour(side) {
     place(side*64,0,0)
-    block(0,-10,0,50,12,152,0x646363)
+    block(0,-10,0,50,12,152,0x646363,box,0,10)
+    for(let k=-65;k<=65;k+=13){
+      block(-side*24.94,-1.7,k,1.5,3.8,1.25,graphite)
+      block(-side*23.35,2,k,.86,.61,.86,0xd18d35,pole)
+    }
     block(-side*24.9,1,0,1.3,1.6,151,0x928779)
     const paint=pick([0x9d4731,0x46656b,0xb47334,0x315e69])
     for(const z of [-38,33]) {
@@ -275,15 +356,23 @@ function station(number,compact) {
 
   function ship(side) {
     place(side*(66+rand()*36),0,-20,.18*side)
-    block(0,-6,0,15,8,86,0x75392e)
-    block(0,1,0,15.2,5.1,86.2,0x283e45)
-    block(0,6,0,15.5,.4,86.6,chalk)
+    for(const [y,w,h,color] of [[-6,15,7,0x75392e],[1,15.2,5,0x283e45],[6,15.5,.4,chalk]]){
+      block(0,y,-4.75,w,h,76.5,color)
+      block(0,y,38.375,w,h,9.25,color,box,0,11)
+    }
     for(let j=0;j<3;j++){
       block(0,6.4+j*3.1,-2,14-j,3.2,71-j*6,chalk)
-      block(0,7.44+j*3.1,-2,14.2-j,.97,71.25-j*6,0x254556)
+      block(0,7.44+j*3.1,-2,14.2-j,.97,71.25-j*6,0x254556,box,0,7)
+      block(0,8.91+j*3.1,-2,14.68-j,.25,71.68-j*6,0x9eaead)
     }
     block(0,15,18,11,3,14,chalk)
-    block(0,16.3,18,11.3,1.3,14.2,graphite)
+    block(0,16.3,18,11.3,1.3,14.2,graphite,box,0,7)
+    for(const dir of [-1,1]){
+      block(dir*7.45,7.47,-4,.12,.17,74,steel)
+      for(let j=0;j<=6;j++)block(dir*7.45,6.4,-41+j*(74/6),.14,1.1,.14,steel)
+      beam(dir*7.45,7.54,33,dir*1.17,7.54,42.84,.17,steel)
+      block(dir*1.17,6.4,42.84,.32,1.29,.32,dir===1?0x2d945b:0xaf3723,pole,0,4)
+    }
     block(0,15,-18,5,7,8,rust)
     block(0,21,-18,5.25,2,8.2,graphite)
     block(0,18,16,.47,8,.49,steel)
@@ -314,7 +403,9 @@ function station(number,compact) {
     const h=57+rand()*13
     for(const dir of [-1,1]){
       const x=dir*28.5
-      block(x,-11,0,9.6,15,13,0x736f6d)
+      block(x,-11,0,9.6,15,13,0x736f6d,box,0,10)
+      block(x,3.78,0,10.22,.62,13.55,concrete)
+      block(dir*11.54,h+.43,0,.57,.45,.57,0xea5126,pole,0,4)
       beam(x,2,0,dir*11.5,h,0,3.8,concrete,5.3)
       block(dir*11.55,h-.43,0,4,.86,5.3,graphite)
       for(const dz of [-1,1]){
@@ -337,7 +428,7 @@ function station(number,compact) {
 
   function industrial(side) {
     place(side*68,0,0,-side*.08)
-    block(0,-8,0,70,10,101,0x746e62)
+    block(0,-8,0,70,10,101,0x746e62,box,0,10)
     block(7,2,0,38,19,53,0x88887e,box,0,2)
     block(7,20.8,0,39,1.2,54,slate)
     for(let i=0;i<4;i++){
@@ -363,14 +454,36 @@ function station(number,compact) {
     for(let i=0;i<n;i++){
       const h=22+rand()*42+(i===0?13:0)
       const tone=pick([0x969187,0xadb3af,0x91857e,0x67696b,0xbeb39b])
-      place(side*(53+i*23+rand()*12),0,(i-1)*46,-side*.31)
+      const variant=Math.floor(h*13)%3
+      place(side*(53+i*23+rand()*12),0,(i-1)*46,-side*(.06+.23*variant))
       block(0,-5,0,27,h+5,23,tone,box,0,1)
       block(0,h,0,27.7,.93,23.7,slate)
-      block(4,h,4,11,4,8,steel,box,0,2)
-      block(-6,h,-6,.43,11,.43,steel)
+      if(variant===0){
+        block(4,h,4,11,4,8,steel,box,0,2)
+        block(-6,h,-6,.43,11,.43,steel)
+      }else if(variant===1){
+        block(1,h,0,21,6.8,18,tone,box,0,1)
+        block(1,h+6.8,0,22,.55,19,graphite)
+      }else{
+        block(0,h+.93,1,27.54,.56,22,graphite)
+        for(const x of [-7,7])block(x,h,-2,7,2.1,13,slate,box,0,2)
+      }
       block(0,-6,0,34,14,30,0x8e857c,box,0,1)
       block(0,8,0,35,1,31,graphite)
+      // Dark roof reveals, a glazed stairwell and rhythmically spaced
+      // spandrels distinguish the tall slabs from their retail podium.
+      block(0,h-.84,0,27.28,.84,23.28,graphite)
+      const corner=(variant===2?side:-side)*11.38
+      block(corner,9,10.9,3.38,h-5,4.32,0x627788,box,0,1)
+      block(corner,h+4,10.9,3.71,.56,4.65,graphite)
+      block(0,5.02,16,15,.53,3.48,steel)
+      for(const x of [-6.75,6.75])block(x,-1,16.9,.45,6.13,.45,steel,pole)
       for(const x of [-12.87,12.87])block(x,8,11.66,.86,h-6,.89,tone)
+      if(!compact){
+        for(let l=18;l<h-6;l+=13.4)block(0,l,0,27.56,.39,23.56,slate)
+        for(const z of [-11,11])block(-side*13.4,8,z,.8,h-7,.96,tone)
+        for(const z of [-5,1,7])block(side*7,h,z,4.2,2.35,4,0xa0a5a9,box,0,2)
+      }
     }
   }
 
@@ -466,14 +579,17 @@ export function stationPose(matrix,frame,z){
 }
 
 export function createRouteProps(scene,profile) {
+  let compact=profile.compact
   const snow={value:0},dusk={value:0}
   const material=finishes(snow,dusk)
   const shapes=[new T.BoxGeometry(),new T.CylinderGeometry(.5,.5,1,10),
-    new T.DodecahedronGeometry(.5,0),new T.SphereGeometry(.5,7,5),rockFace(profile.compact)]
+    new T.DodecahedronGeometry(.5,0),new T.SphereGeometry(.5,7,5),rockFace(compact)]
   const capacity=[960,384,384,64,70]
+  function withFinish(geometry,i){
+    return geometry.setAttribute('finish',new T.InstancedBufferAttribute(new Float32Array(capacity[i]),1))
+  }
   const batches=shapes.map((geometry,i)=>{
-    const mesh=new T.InstancedMesh(geometry,material,capacity[i])
-    geometry.setAttribute('finish',new T.InstancedBufferAttribute(new Float32Array(capacity[i]),1))
+    const mesh=new T.InstancedMesh(withFinish(geometry,i),material,capacity[i])
     mesh.count=0
     mesh.frustumCulled=false
     mesh.matrixAutoUpdate=false
@@ -502,12 +618,22 @@ export function createRouteProps(scene,profile) {
     const start=Math.max(0,Math.ceil((frame.distance-150-offset)/stride))
     const end=Math.floor((frame.distance+765-offset)/stride)
     changed=start!==previousStart||end!==previousEnd
+    if(compact!==profile.compact){
+      compact=profile.compact
+      const rocks=batches[outcrop]
+      rocks.geometry.dispose()
+      rocks.geometry=withFinish(rockFace(compact),outcrop)
+      // Rebuild every cached station, including its material assignments,
+      // even if the driver is still in the same stretch of road.
+      slots.fill(undefined)
+      changed=true
+    }
     previousStart=start
     previousEnd=end
     for(const mesh of batches)mesh.count=0
     for(let i=start;i<=end;i++){
       const index=i%slots.length
-      if(slots[index]?.number!==i)slots[index]=station(i,profile.compact)
+      if(slots[index]?.number!==i)slots[index]=station(i,compact)
       const item=slots[index]
       const z=item.s-frame.distance
       stationPose(local,frame,z)

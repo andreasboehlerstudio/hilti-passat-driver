@@ -2,85 +2,11 @@ import * as T from 'three'
 import { instances } from './road.js'
 import { routeAt, boardAt, LANDMARK_LEAD, gantryAhead } from './route.js'
 import { highlands } from './highlands.js'
-import { sceneryAt, overpassAhead } from './regions.js'
+import { region, sceneryAt, overpassAhead } from './regions.js'
 import { approachModel } from './landmarks.js'
 import { forest } from './trees.js'
 import { roadView, stationPose } from './route-props.js'
-
-function terrainSky(scene, image) {
-  const mat = new T.ShaderMaterial({
-    uniforms:{
-      horizon:{value:new T.Color()},zenith:{value:new T.Color()},dusk:{value:0},skyBase:{value:0},
-      landHeight:{value:0},sunY:{value:.15},lightTone:{value:new T.Color()},
-      cloud:{value:0},snow:{value:0},sunX:{value:-.29},panorama:{value:image}, heading:{value:0}, pitch:{value:0}, fov:{value:new T.Vector2()}},
-    vertexShader:`
-      varying vec2 st;
-      void main(){
-        st = position.xy;
-        gl_Position = vec4(st,.99999,1.);
-      }`,
-    fragmentShader:`
-      varying vec2 st;
-      uniform sampler2D panorama;
-      uniform float heading, pitch, sunX, cloud, snow, sunY, skyBase, landHeight, dusk;
-      uniform vec3 zenith, horizon, lightTone;
-      uniform vec2 fov;
-      void main(){
-        vec2 ray = st * fov;
-        float forward = cos(pitch) + ray.y*sin(pitch);
-        vec2 dir = vec2(atan(ray.x,forward)+heading,(ray.y*cos(pitch)-sin(pitch))/forward);
-        vec2 uv = vec2(.5+dir.x*.488,.082+dir.y*1.56);
-        vec3 photo=texture2D(panorama,vec2(uv.x,.082+dir.y*1.56*clamp(.104/landHeight,.74,8.))).rgb;
-        float level=clamp(dir.y,0.,.9);
-        vec3 cloudSample=texture2D(panorama,vec2(uv.x,.355+.71*level)).rgb;
-        float veil=clamp((cloudSample.r-cloudSample.b)*1.12+.32,0.,1.);
-        vec3 air=mix(horizon,zenith,smoothstep(-.05,.51,pow(level,.69)));
-        air+=vec3(.11,.10,.08)*(cloudSample.g-.35);
-        air=mix(air,vec3(.94,.88,.79)*lightTone,veil*smoothstep(.04,.31,level)*(.54-.36*dusk));
-        vec3 ground=mix(photo,photo*vec3(.39,.48,.74),dusk)+.10*horizon;
-        vec3 landscape=mix(ground,air,smoothstep(.027,.155,dir.y*.104/landHeight));
-        vec3 col=mix(landscape,texture2D(panorama,uv).rgb,skyBase);
-        float d=length(vec2(sunX,sunY)-dir);
-        float mist=exp(-8.*d);
-        col+=lightTone*(.22*mist+.83*exp(-26.*d));
-        col+=vec3(1.,.97,.83)*(1.-smoothstep(.011,.0135,d));
-        if(cloud>.001){
-          float luma=dot(landscape,vec3(.25,.65,.1));
-          vec3 bank=texture2D(panorama,vec2(.18+.64*uv.x,.39+clamp(dir.y,0.,.5)*.8)).rgb;
-          float roll=smoothstep(.02,.42,dir.y);
-          vec3 storm=vec3(.15,.21,.286)*(.52+1.29*luma)+vec3(.21,.22,.23)*bank.g;
-          storm*=1.-roll*.48;
-          storm+=vec3(.19,.178,.155)*exp(-9.*d);
-          vec3 alpine=mix(vec3(.32,.43,.57),vec3(.89,.94,.98),clamp(luma*1.1,0.,1.));
-          alpine*=1.-roll*.22;
-          col=mix(col,mix(storm,alpine,snow),min(1.,cloud*1.09));
-        }
-        gl_FragColor=vec4(col,1.);
-        #include <colorspace_fragment>
-      }`, depthTest:false, depthWrite:false,
-  })
-  const sky=new T.Mesh(new T.PlaneGeometry(2,2),mat)
-  sky.frustumCulled=false
-  sky.renderOrder=-100
-  scene.add(sky)
-  return (frame,camera)=>{
-    const tan = Math.tan(camera.fov*Math.PI/360)
-    mat.uniforms.fov.value.set(tan*camera.aspect,tan)
-    const area=scene.userData.region
-    mat.uniforms.horizon.value.copy(area.horizon)
-    mat.uniforms.zenith.value.copy(area.zenith)
-    mat.uniforms.lightTone.value.copy(area.light)
-    mat.uniforms.dusk.value=area.dusk
-    mat.uniforms.skyBase.value=T.MathUtils.smoothstep(area.density,.59,.9)
-    mat.uniforms.landHeight.value=area.ridge*(1-.83*area.alpine)
-    mat.uniforms.sunY.value=frame.sunY
-    mat.uniforms.sunX.value=frame.sunX
-    mat.uniforms.snow.value=scene.userData.weather.snow
-    mat.uniforms.cloud.value=scene.userData.weather.cloud
-    mat.uniforms.pitch.value=-camera.rotation.x-frame.elevation
-    mat.uniforms.heading.value=frame.heading-camera.rotation.y
-  }
-}
+import { terrainSky } from './sky.js'
 
 function signColor(country) {
   return ['IT','CH','CZ','SK','HR','SI','DK'].includes(country)?'#006142':'#063b7c'
@@ -163,112 +89,204 @@ function directionSign() {
 }
 
 
-// A single reused set of instanced primitives. The roofs, glazing, landmarks
-// and skyline are assembled only when approaching a new city, never per frame.
+// Hipped roofs share one eight-triangle mesh across the entire district.
+function hippedRoof(){
+  const a=[-.5,-.5,.5],b=[.5,-.5,.5],c=[.5,-.5,-.5],d=[-.5,-.5,-.5]
+  const e=[-.31,.5,0],f=[.31,.5,0]
+  const points=[a,b,f, a,f,e, b,c,f, c,d,e, c,e,f, d,a,e, d,c,b, b,a,d]
+  const g=new T.BufferGeometry()
+  g.setAttribute('position',new T.Float32BufferAttribute(points.flat(),3))
+  g.computeVertexNormals()
+  return g
+}
+
+// Windows use building-local metres. Antialias their silhouettes and
+// converge to the average facade colour as bays fall below a pixel.
+function cityMaterial(nightLights,snow) {
+  const mat=new T.MeshLambertMaterial({color:0xf7f6f5,transparent:true,depthWrite:true})
+  mat.onBeforeCompile=shader=>{
+    shader.uniforms.streetDusk=nightLights
+    shader.uniforms.roofSnow=snow
+    shader.vertexShader=`
+      attribute float useType;
+      varying vec4 wallXY;
+      varying vec3 building;
+    `+shader.vertexShader.replace('#include <project_vertex>',`
+      #include <project_vertex>
+      vec3 ext=vec3(length(instanceMatrix[0].xyz),length(instanceMatrix[1].xyz),length(instanceMatrix[2].xyz));
+      vec3 p=(position+.5)*ext;
+      bool sideWall=abs(normal.x)>.5;
+      wallXY=vec4(sideWall?p.z:p.x,p.y,sideWall?ext.z:ext.x,ext.y);
+      building=vec3(useType,fract(dot(instanceMatrix[3].xz,vec2(.433,.183))),normal.y);
+    `)
+    shader.fragmentShader=`
+      uniform float streetDusk,roofSnow;
+      varying vec4 wallXY;
+      varying vec3 building;
+      float paneSeed(vec2 id) {
+        vec3 p=fract(vec3(id.xyx)*vec3(.1031,.1030,.0973));
+        p+=dot(p,p.yzx+33.33);
+        return fract((p.x+p.y)*p.z);
+      }
+    `+shader.fragmentShader.replace('#include <color_fragment>',`
+      #include <color_fragment>
+      if(building.x>.5&&abs(building.z)<.1){
+        bool office=building.x>1.5;
+        float variant=building.y;
+        vec2 bays=floor(wallXY.zw/vec2((office?1.64:2.41)+variant*.51,3.22)+.5);
+        vec2 p=wallXY.xy/wallXY.zw*bays;
+        vec2 aa=fwidth(p);
+        vec2 edge=clamp(aa*.5,vec2(.012),vec2(.39));
+        vec2 q=abs(fract(p)-.5);
+        float fine=1.-smoothstep(.37,.98,max(aa.x,aa.y));
+        vec2 width=office?vec2(.43,.354):vec2(.244,.29);
+        vec2 mask=1.-smoothstep(width-edge,width+edge,q);
+        float pane=mix(4.*width.x*width.y,mask.x*mask.y,fine);
+        float light=paneSeed(floor(p)+floor(variant*100.));
+        float row=paneSeed(vec2(floor(p.y),floor(variant*144.)));
+        float occupancy=.012+streetDusk*(office?.29:.21);
+        float on=mix(occupancy,step(1.-occupancy,light*.88+.12*row),fine);
+        float t=wallXY.y/wallXY.w;
+        vec3 wall=diffuseColor.rgb*(.43+.56*t);
+        float band=smoothstep(.417-edge.y,.417+edge.y,q.y);
+        wall*=1.-fine*band*(office?.3:.17);
+        // Dark recesses, spandrels and warm strips of occupied offices.
+        float mullion=1.-smoothstep(.0,.045+edge.x,q.x);
+        vec3 glass=mix(vec3(.016,.032,.048),vec3(.145,.213,.268),t*t);
+        glass*=.5+.45*t+.34*mix(.5,light,fine);
+        glass*=1.-streetDusk*.55;
+        glass=mix(glass,wall,.36*mullion*fine);
+        diffuseColor.rgb=mix(wall,glass,pane);
+        vec3 glow=mix(vec3(1.,.46,.146),vec3(.87,.884,.82),row*row);
+        totalEmissiveRadiance+=glow*on*pane*(.092+.90*streetDusk);
+      }
+      if(building.z>.25)diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.73,.80,.85),roofSnow*.83);
+    `).replace('#include <fog_fragment>',`
+      #ifdef USE_FOG
+        float depth=vFogDepth*fogDensity*.675;
+        float fade=(1.-smoothstep(630.,840.,vFogDepth))*exp(-depth*depth);
+        gl_FragColor.rgb=mix(fogColor,gl_FragColor.rgb,fade);
+      #endif
+    `)
+  }
+  return mat
+}
+
 export function cityApproach(scene,profile={}) {
   const district=new T.Group()
   const pose=new T.Matrix4()
   district.matrixAutoUpdate=false
   scene.add(district)
   const landmark=approachModel(scene,profile)
-  const nightLights={value:0}
-  const material=new T.MeshLambertMaterial({color:0xf7f6f5})
-  // Generate residential facade details in building-local metres.
-  material.onBeforeCompile=shader=>{
-    shader.vertexShader='varying vec4 elevation;\n'+shader.vertexShader.replace('#include <project_vertex>',`
-      #include <project_vertex>
-      vec3 ext=vec3(length(instanceMatrix[0].xyz),length(instanceMatrix[1].xyz),length(instanceMatrix[2].xyz));
-      vec3 facade=(position+.5)*ext;
-      elevation=vec4(abs(normal.x)>.5?facade.z:facade.x,facade.y,instanceMatrix[3].x,0.);
-      if(ext.y>9.&&min(ext.x,ext.z)>5.&&abs(normal.y)<.2)
-        elevation.w=ext.y;
-    `)
-    shader.uniforms.streetDusk=nightLights
-    shader.fragmentShader='uniform float streetDusk; varying vec4 elevation;\n'+shader.fragmentShader.replace('#include <color_fragment>',`
-      #include <color_fragment>
-      if(elevation.w>0.){
-        float variant=fract(elevation.z*.13764);
-        vec2 p=elevation.xy/vec2(1.82+variant*.83,3.15);
-        vec2 rel=abs(fract(p)-.5);
-        vec2 aa=clamp(fwidth(p)*.4,vec2(.01),vec2(.24));
-        vec2 width=vec2(.31+.07*variant,.285);
-        vec2 mask=1.-smoothstep(width-aa,width+aa,rel);
-        float light=fract(sin(dot(floor(p),vec2(31.3,17.2))+elevation.z)*391.34);
-        vec3 windowColor=mix(vec3(.016,.043,.062),vec3(.113,.17,.22),light);
-        if(light>.957-.23*streetDusk)windowColor=vec3(1.72,.87,.27)*(1.+streetDusk);
-        vec3 wall=diffuseColor.rgb*(.54+.1*variant);
-        wall*=.64+.36*smoothstep(0.,elevation.w,elevation.y);
-        diffuseColor.rgb=mix(wall,windowColor,mask.x*mask.y);
-      }
-    `)
-  }
-  const shapes=[new T.BoxGeometry(),new T.ConeGeometry(.5,1,8)]
-  const batches=shapes.map((geo,i)=>{
-    const mesh=new T.InstancedMesh(geo,material,i===0?550:75)
+  const nightLights={value:0},snow={value:0}
+  const material=cityMaterial(nightLights,snow)
+  const batches=[new T.BoxGeometry(),hippedRoof()].map((geo,i)=>{
+    const capacity=i===0?700:146
+    geo.setAttribute('useType',new T.InstancedBufferAttribute(new Float32Array(capacity),1))
+    const mesh=new T.InstancedMesh(geo,material,capacity)
     mesh.count=0
     mesh.frustumCulled=false
+    mesh.renderOrder=-50
     district.add(mesh)
     return mesh
   })
   const tmp=new T.Object3D(), tint=new T.Color()
-  const slate=0x424654, iron=0x433d3c
-  function part(x,y,z,w,h,d,color,shape=0,tilt=0) {
+  function part(x,y,z,w,h,d,color,style=0,angle=0) {
     tmp.position.set(x,y+h/2,z)
     tmp.scale.set(w,h,d)
-    tmp.rotation.set(0,0,tilt)
+    tmp.rotation.set(0,angle,0)
     tmp.updateMatrix()
-    const batch=batches[shape]
+    const batch=batches[style===-1?1:0]
     const i=batch.count++
     batch.setMatrixAt(i,tmp.matrix)
     batch.setColorAt(i,tint.setHex(color))
+    batch.geometry.attributes.useType.setX(i,style)
   }
-  let previous=-1
+  let previous=-1,small
   function assemble(leg) {
     for(const batch of batches)batch.count=0
-    let seed=leg.index+17
+    let seed
     const random=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296)
-    const palette=[0x697176,0x93918a,0x8c7d72,0xb6ac98,0x827874,0x4d626e,0x675955,0x494447]
+    const pick=list=>list[Math.floor(random()*list.length)]
+    const area=region(leg.city)
+    const port=area.type==='port',city=area.type==='city'
+    const warm=area.dry>.4||leg.city==='Barcelona'
+    const walls=port?[0x8c5847,0xa36c56,0xaa8164,0x89756d,0xc09878,0xb7bdba]
+      :warm?[0xe4caa2,0xce926e,0xefd8be,0xddd2bb,0xb99881,0xdbae81]
+        :[0x998473,0xb3a99b,0xcdc0ae,0xd6c9bb,0xa68b78,0xddd3c1,0x989893,0xb37251]
+    const roofs=warm?[0x985948,0x814537,0xa26141]:[0x514c53,0x5d5c61,0x734339,0x4f5659,0x854d40]
+    const offices=[0x4f6571,0x667880,0x9ca5a5,0x979797,0x6a6f75]
+    const skyline=['Frankfurt','Warschau','Düsseldorf','Brüssel','Madrid'].includes(leg.city)
     for(const side of [-1,1]){
-      for(let j=0;j<25;j++){
-        const w=12+random()*15,x=side*(45+12*j)
-        const h=10+random()*(j<6?11:32)
-        const z=-54-random()*50
-        part(x,-7,z,w,7+h,17,palette[Math.floor(random()*palette.length)])
-        part(x,h,z,w+.45,1.3,18,slate)
-        if(random()>.6)part(x,h,z+.39,1,7,1,iron)
-      }
-    }
-    for(const side of [-1,1]){
-      const flank=side===(leg.index%2?-1:1)
-      for(let j=0;j<20;j++){
-        const w=8+random()*11
-        const x=side*(43+11*j)
-        const h=7+random()*(flank&&j<7?10:21)
-        const z=4+random()*39
-        part(x,-7,z,w,7+h,11,palette[Math.floor(random()*palette.length)])
-        part(x,h,z,w+.6,.75,12,slate)
-        part(x+w*.16,h,z,3,2,3,slate)
-        if(random()>.46)part(x-w*.27,h,z,.56,2+random()*5,.67,iron)
-        if(random()>.68)part(x,h+.5,z,w*.98,3.15,12,0x814537,1)
+      seed=leg.index*35899+(side===1?9097:107)
+      const waterfront=side<0?area.waterLeft:area.waterRight
+      // Ground the first row in a continuous stone embankment.
+      part(side*207,-11,22,341,11.44,53,waterfront?0x655a54:0x5d5b48)
+      part(side*207,.44,22,341,.54,53,0xab9d87)
+      const centre=151+92*random()
+      for(let row=0;row<3;row++){
+        // Compact devices omit only the most distant row. The same seed
+        // keeps the foreground intact if the driver changes quality mid-run.
+        if(row===2&&small)break
+        let curb=40+random()*11
+        while(curb<358){
+          const w=10+row*3.2+random()*10
+          const d=10+random()*7
+          const x=side*(curb+w*.5)
+          const z=[31,-21,-93][row]-random()*(row===0?19:31)
+          const mass=Math.max(0,1-Math.abs(centre-curb)/115)
+          const highrise=skyline&&row>0&&mass>.51&&random()<.58
+          const office=highrise||(row!==0&&random()<(city?.47:port?.25:.12))
+          const angle=(random()-.5)*(row===0?.12:.30)
+          const floors=2+row+Math.floor(random()*(2+row+mass*3)+(city?mass*2:0))
+          const h=highrise?36+(21+random()*36)*mass:3.2*floors+.83
+          const colour=pick(office?offices:walls)
+          const tile=pick(roofs)
+          part(x,-7,z,w,7+h,d,colour,office?2:1,angle)
+          part(x,h,z,w+.45,.45,d+.43,0x655f59,0,angle)
+          if(highrise){
+            const crown=4+random()*8
+            part(x,h+.45,z,w*.76,crown,d*.83,colour,2,angle)
+            part(x,h+crown+.45,z,w*.79,.58,d*.86,0x404552,0,angle)
+            if(random()>.42)part(x,h+crown+1,z,.46,4+10*random(),.46,0x524e4b)
+          }else if(!office&&random()<(city?.4:.76)){
+            const roof=2.3+random()*2.9
+            part(x,h+.45,z,w+.5,roof,d+.5,tile,-1,angle)
+            if(random()<.66)part(x-w*.27,h+.44,z,.87,roof+1.3,1.05,0x614d44,0,angle)
+          }else{
+            part(x-w*.15,h+.45,z,w*.36,1.2+random()*1.8,d*.5,0x777677,0,angle)
+            if(random()<.28)part(x+w*.24,h+.45,z,.45,3.5+random()*3,.45,0x544e49)
+          }
+          if(row===0){
+            part(x,1,z,w+.46,1.14,d+.5,0x70655a,0,angle)
+            part(x,4.24,z,w+.56,.29,d+.46,0xc1b8aa,0,angle)
+          }
+          curb+=w+1+random()*3+(random()<.135?11:0)
+        }
       }
     }
     for(const batch of batches){
       batch.visible=batch.count>0
       batch.instanceMatrix.needsUpdate=true
+      batch.geometry.attributes.useType.needsUpdate=true
       if(batch.instanceColor)batch.instanceColor.needsUpdate=true
     }
   }
   return frame=>{
-    // Each district straddles the destination. Retain the previous one
-    // until its back row has passed the camera, including on the last lap.
+    // Retain the previous district until its last row has passed the camera.
     const trail=Math.min(frame.distance,260)
     const leg=routeAt(frame.distance-trail)
     landmark(frame,leg,trail)
     const z=leg.remaining-trail+24
     nightLights.value=scene.userData.region.dusk
+    snow.value=scene.userData.weather?.snow||0
     district.visible=z<840&&z> -220
     if(!district.visible)return
-    if(previous!==leg.index){
+    // Fade distant silhouettes into the sky instead of popping in a solid
+    // block of fog colour. Keep the actual footprints fixed throughout.
+    material.opacity=1-T.MathUtils.smoothstep(z,535,840)
+    if(previous!==leg.index||small!==profile.compact){
+      small=profile.compact
       assemble(leg)
       previous=leg.index
     }
@@ -350,7 +368,7 @@ function gantries(scene,profile) {
 
 export function landscape(scene, valley, trees, grove, profile) {
   const background=terrainSky(scene,valley)
-  const mountainRange=highlands(scene,profile)
+  const mountainRange=highlands(scene,profile,grove)
   const woods=forest(scene,trees,grove,profile)
   const structures=gantries(scene,profile)
   const roadsideObjects=roadside(scene)

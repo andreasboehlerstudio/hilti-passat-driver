@@ -1,5 +1,6 @@
 import { createRun, step, LEFT, RIGHT, GAS, BRAKE, FLASH, BLINK, HZ } from './sim.js'
 import { DriverVoice } from './voice.js'
+import comments from '../scripts/lines.json'
 import { DriveAudio } from './audio.js'
 import { getBoard, buildReplay, submitScore, subscribe } from './leaderboard.js'
 import { attachTouch } from './device.js'
@@ -328,7 +329,7 @@ el('voice').onclick=()=>{
   saveLocal('voice',quips?'on':'off')
   soundStatus()
   const status=el('voiceStatus')
-  status.textContent=quips?(sound?'Sprüche an':'Sprüche an · Ton aus'):'Sprüche aus'
+  status.textContent=quips?(sound?'Sprüche beim Ergebnis':'Sprüche · Ton aus'):'Sprüche aus'
   status.classList.add('visible')
   clearTimeout(voiceTimer)
   voiceTimer=setTimeout(()=>status.classList.remove('visible'),1550)
@@ -336,7 +337,7 @@ el('voice').onclick=()=>{
 function soundStatus(){
   voice.enable(quips&&sound)
   el('voice').setAttribute('aria-pressed',String(quips))
-  el('voice').title=quips?'Sprüche ausschalten':'Sprüche einschalten'
+  el('voice').title=quips?'Sprüche beim Ergebnis ausschalten':'Sprüche beim Ergebnis einschalten'
   el('sound').querySelector('use').setAttribute('href',sound?'#volume':'#muted')
   el('sound').setAttribute('aria-label',sound?'Ton ausschalten':'Ton einschalten')
 }
@@ -360,7 +361,6 @@ el('fullscreen').onclick=async()=>{
 function finish(){
   show('crash')
   audio.crash()
-  voice.finish(run)
   const record=run.score>best
   if(record){
     best=run.score
@@ -384,11 +384,25 @@ function finish(){
   el('send').disabled=false
   el('nickname').disabled=false
   el('sendHint').textContent='Ohne Konto · Dein Spitzname und die Fahrwerte sind öffentlich. Die Fahrt wird geprüft.'
-  setTimeout(()=>show('end'),470)
+  setTimeout(()=>{
+    show('end')
+    const line=voice.finish(run,record)
+    el('driverRemark').textContent='„'+comments[line]+'“'
+    el('patience').textContent=['Im Zeitplan','Ungeduldig','Genervt','Auf 180'][voice.peak]
+    el('verdict').dataset.level=voice.peak
+    el('verdict').hidden=!quips
+    el('hearAgain').hidden=!sound
+  },470)
 }
 
 let replay, submission=0
 try{el('nickname').value=localStorage.getItem('hpd.name')||''}catch{}
+el('hearAgain').onclick=()=>{
+  if(screen==='end' && sound && quips){
+    audio.enable(true)
+    voice.replay()
+  }
+}
 el('openBoard').onclick=()=>board(true)
 el('scoreForm').onsubmit=async event=>{
   event.preventDefault()
@@ -537,6 +551,7 @@ function animate(now){
       lastMask=mask
     }
     step(run,mask)
+    voice.update(run,mask)
     pulse=0
     remainder--
   }
@@ -546,7 +561,6 @@ function animate(now){
   if(run.crashed)return finish()
   audio.update(run,brake,!!(held&GAS),climate)
   audio.setIndicator(run.indicator&&run.indicatorPhase<20)
-  voice.update(run)
   pendingFrame=requestAnimationFrame(animate)
 }
 
@@ -572,8 +586,7 @@ async function start(){
     hud()
     draw(run,false,0)
     resume()
-    // First-time shader compilation on slower devices can block audio callbacks.
-    voice.start(run,stage)
+    voice.start(run)
   }catch(error){
     console.error(error)
     el('error').textContent='Die 3D-Ansicht konnte nicht starten. Prüfe, ob WebGL 2 und die Hardwarebeschleunigung im Browser verfügbar sind.'

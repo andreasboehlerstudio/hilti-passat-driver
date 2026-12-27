@@ -2,144 +2,177 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, statSync } from 'node:fs'
 import { DriverVoice } from '../src/voice.js'
-import { createRun, HZ } from '../src/sim.js'
-import { stagesForMenu } from '../src/route.js'
+import { createRun, FLASH, HZ, LANE_WIDTH, step } from '../src/sim.js'
 
 const lines = JSON.parse(readFileSync(new URL('../scripts/lines.json', import.meta.url)))
 const settle = () => new Promise(resolve => setImmediate(resolve))
 
+test.beforeEach(t => { t.mock.method(Math, 'random', () => 0) })
+
 function setup(t) {
-  const sources = [], requests = [], duck = []
+  const sources = [], requests = []
   const ctx = {
-    currentTime: 5, state: 'running',
+    state: 'running',
     async decodeAudioData(id) { return { id } },
     createBufferSource() {
       const source = {
         connect(out) { assert.equal(out, audio.master) },
         disconnect() { this.disconnected = true },
-        start(when) { this.when = when },
+        start() { this.played = true },
         stop() { this.stopped = true },
       }
       sources.push(source)
       return source
     },
   }
-  const audio = { enabled: true, ctx, master: {}, duck: on => duck.push(on) }
+  const audio = { enabled: true, ctx, master: {} }
   const voice = new DriverVoice(audio)
   t.after(() => voice.pause())
-  t.mock.method(Math, 'random', () => 0)
   t.mock.method(globalThis, 'fetch', async (url, { signal }) => {
     requests.push({ url, signal })
     return { ok: true, arrayBuffer: async () => url.split('/').at(-1).split('.')[0] }
   })
-  const run = createRun(41)
-  const say = async (seconds, patch = {}) => {
-    run.tick += Math.round(seconds * HZ)
-    Object.assign(run, patch)
-    voice.update(run)
-    await settle()
-  }
-  const end = () => sources.at(-1).onended()
-  const heard = () => sources.map(s => s.buffer.id)
-  return { voice, run, sources, requests, duck, audio, say, end, heard }
+  return { voice, sources, requests, audio }
 }
 
-test('speech is lazy, does not mutate physics and leaves quiet intervals between lines', async t => {
-  const { voice, run, sources, requests, duck, say, end } = setup(t)
+// A fixed close approach for testing exact tick boundaries and lane changes.
+function approach(voice, car = {}, player = {}) {
+  const run = createRun(41)
+  const leading = { id: 1, x: 0, speed: 144, z: 24, ...car }
+  Object.assign(run, { cars: [leading], ...player })
+  voice.start(run)
+  const ticks = (count, mask = 0) => {
+    for (let n = 0; n < count; n++) {
+      run.tick++
+      voice.update(run, mask)
+    }
+  }
+  const flash = () => { ticks(1, FLASH); ticks(1) }
+  return { run, leading, ticks, flash }
+}
+
+test('no speech, download or effect on the simulation up to and including a crash', async t => {
+  const { voice, sources, requests } = setup(t)
+  const run = createRun(42), reference = createRun(42)
+  voice.start(run)
+  for (let tick = 0; tick < HZ * 10 && !run.crashed; tick++) {
+    step(run, 0)
+    voice.update(run, 0)
+    step(reference, 0)
+  }
+  assert.ok(run.crashed)
+  assert.deepEqual(run, reference)
+  await voice.replay()
   assert.equal(requests.length, 0)
-  const start = structuredClone(run)
-  voice.start(run, stagesForMenu[0])
+  assert.equal(sources.length, 0)
+  assert.equal(voice.finish(run, true), 'stau9')
+  assert.equal(voice.finish(run, false), 'stau9')
   await settle()
-  assert.deepEqual(run, start)
   assert.equal(requests.length, 1)
-  assert.equal(sources[0].when, 5.68)
-  assert.deepEqual(duck, [true])
-  await say(8, { flash: 1, indicator: true })
+  assert.equal(requests[0].url, './voice/stau9.mp3?v=3')
   assert.equal(sources.length, 1)
-  end()
-  assert.deepEqual(duck, [true, false])
-  await say(13.9, { flash: 0 })
-  assert.equal(sources.length, 1)
-  await say(8.1)
-  assert.equal(sources.length, 2)
-  assert.notEqual(sources[0].buffer.id, sources[1].buffer.id)
+  assert.equal(sources[0].buffer.id, 'stau9')
+  sources[0].onended()
+  assert.equal(voice.active, null)
+  await voice.replay()
+  assert.equal(requests.length, 1)
+  assert.equal(sources[1].buffer.id, 'stau9')
 })
 
-test('only actual overtakes trigger exotic lines, and city cues follow the selected leg', async t => {
-  const { voice, run, end, say, heard } = setup(t)
-  const stage = stagesForMenu.find(s => s.city === 'Berlin')
-  voice.start(run, stage)
-  await settle()
-  end()
-  const car = run.cars[0]
-  car.kind = 'formula'
-  await say(7)
-  assert.equal(heard().length, 1)
-  car.passed = true
-  await say(.5, { overtakeCount: 1 })
-  assert.equal(heard().at(-1), 'formel')
-  end()
-  await say(7)
-  assert.equal(heard().length, 2)
-  Object.assign(run.cars[1], { kind: 'sport', passed: true })
-  await say(.5, { overtakeCount: 2 })
-  assert.equal(heard().at(-1), 'porsche')
-  end()
-  await say(7, { distance: stage.length - 140 })
-  assert.equal(heard().at(-1), 'stadt')
-  end()
-  await say(7, { distance: stage.length + 2 })
-  assert.equal(heard().length, 4)
+test('one continuous delay escalates after one, two and three seconds, including the last tick', t => {
+  for (const [seconds,expected] of [[1,'stau1'], [2,'stau5'], [3,'stau9']]) {
+    const voice = new DriverVoice({ enabled: false })
+    const { run, ticks } = approach(voice)
+    ticks(HZ * seconds - 1)
+    assert.equal(voice.peak, seconds - 1)
+    run.crashed = true
+    ticks(1)
+    assert.equal(voice.finish(run, false), expected)
+    assert.equal(voice.peak, seconds)
+  }
 })
 
-test('driver reacts to lights, indicator, low speed and a new speed threshold', async t => {
-  const { voice, run, say, end, heard } = setup(t)
-  voice.start(run, stagesForMenu[0])
-  await settle()
-  end()
-  await say(12, { flash: 1 })
-  await say(.5, { flash: 0 })
-  end()
-  await say(12, { flash: 0, indicator: true })
-  end()
-  await say(12, { speed: 160, slow: true })
-  end()
-  await say(12, { speed: 303, slow: false })
-  assert.deepEqual(heard(), ['dienst', 'licht', 'blinker', 'lahm', 'tempo'])
+test('distinct light pulses count while the same car moves over, a held key only counts once', () => {
+  for (const [pulses,expected] of [[1,'probe'], [2,'blitz1'], [3,'blitz4']]) {
+    const voice = new DriverVoice({ enabled: false })
+    const run = createRun(17)
+    voice.start(run)
+    for (let tick = 0; tick < HZ; tick++) {
+      const mask = tick === 4 && pulses >= 2 || tick === 9 && pulses >= 3 ? 0 : FLASH
+      step(run, mask)
+      voice.update(run, mask)
+    }
+    assert.equal(voice.peakFlashes, pulses)
+    assert.equal(voice.finish(run, false), expected)
+  }
 })
 
-test('a crash interrupts speech once, a restart cancels the crash clip and avoids repeats', async t => {
-  const { voice, run, sources, audio, duck, heard } = setup(t)
-  const stage = stagesForMenu[0]
-  voice.start(run, stage)
-  await settle()
-  audio.ctx.currentTime = 8
-  run.crashed = true
-  voice.finish(run)
-  voice.finish(run)
-  await settle()
-  assert.ok(sources[0].stopped && sources[0].disconnected)
-  assert.equal(sources.length, 2)
-  assert.equal(sources[1].when, 8.7)
-  voice.start(createRun(42), stage)
-  await settle()
-  assert.ok(sources[1].stopped)
-  assert.deepEqual(heard(), ['dienst', 'blech', 'termin'])
+test('signals and waiting never carry over to another vehicle or an interrupted encounter', () => {
+  const voice = new DriverVoice({ enabled: false })
+  const { run, leading, ticks, flash } = approach(voice)
+  flash()
+  ticks(30)
+  leading.id++
+  ticks(1)
+  flash()
+  ticks(30)
+  run.x = LANE_WIDTH
+  ticks(5)
+  run.x = 0
+  ticks(1)
+  flash()
+  ticks(30)
+  assert.equal(voice.finish(run, true), 'rekord1')
+})
+
+test('only the nearest slower car in the left lane and in range counts', () => {
+  for (const [car, player] of [
+    [{z: -10}, {}], [{z: 180}, {}], [{speed: 220}, {}],
+    [{x: LANE_WIDTH}, {}], [{x: LANE_WIDTH}, {x: LANE_WIDTH}],
+    [{}, {x: LANE_WIDTH}], [{}, {cars: []}],
+    [{}, {cars: [{z: 60, x: 0, speed: 110, id: 1}, {z: 20, x: 0, speed: 220, id: 2}]}],
+  ]) {
+    const voice = new DriverVoice({enabled: false})
+    const { run, ticks, flash } = approach(voice, car, player)
+    flash()
+    flash()
+    flash()
+    ticks(5 * HZ)
+    assert.equal(voice.peakFlashes, 0)
+    assert.equal(voice.finish(run, false), 'probe')
+  }
+})
+
+test('the peak survives a clear road, never leaks into the next score, and muted captions can be replayed', async t => {
+  const { voice, requests, sources } = setup(t)
   voice.enable(false)
-  assert.ok(sources[2].stopped)
-  assert.deepEqual(duck, [true, false, true, false, true, false])
-})
-
-test('mute, late decodes, missing recordings and pause cannot leave an active voice', async t => {
-  const { voice, run, requests, sources, audio, duck } = setup(t)
-  const stage = stagesForMenu[2]
-  voice.enable(false)
-  voice.start(run, stage)
+  const { run, ticks, flash } = approach(voice)
+  flash()
+  flash()
+  flash()
+  run.cars = []
+  ticks(10 * HZ)
+  assert.equal(voice.finish(run, true), 'blitz4')
   assert.equal(requests.length, 0)
   voice.enable(true)
+  await voice.replay()
+  assert.equal(sources[0].buffer.id, 'blitz4')
+  const second = createRun(17)
+  voice.start(second)
+  assert.ok(sources[0].stopped && sources[0].disconnected)
+  assert.equal(voice.finish(run, false), null)
+  assert.equal(voice.finish(second, true), 'rekord1')
+  await settle()
+  voice.enable(false)
+  assert.ok(sources[1].stopped)
+})
+
+test('pausing cancels a late decode and a failed recording leaves the score usable', async t => {
+  const { voice, requests, sources, audio } = setup(t)
   let resume
   audio.ctx.decodeAudioData = () => new Promise(resolve => { resume = resolve })
-  voice.start(run, stage)
+  const { run } = approach(voice)
+  const line = voice.finish(run, true)
   await settle()
   voice.pause()
   assert.ok(requests[0].signal.aborted)
@@ -147,38 +180,16 @@ test('mute, late decodes, missing recordings and pause cannot leave an active vo
   await settle()
   assert.equal(sources.length, 0)
   audio.ctx.decodeAudioData = async () => { throw new Error('unreadable') }
-  voice.start(run, stage)
-  await settle()
+  await voice.replay()
   assert.equal(voice.active, null)
-  assert.deepEqual(duck, [])
+  assert.equal(voice.line, line)
   audio.enabled = false
-  voice.finish(run)
+  await voice.replay()
   assert.equal(requests.length, 2)
 })
 
-test('all 29 recordings are present and decoded clips use a bounded cache', async t => {
-  const { voice, run, requests, end } = setup(t)
-  assert.equal(Object.keys(lines).length, 29)
-  voice.start(run, stagesForMenu[0])
-  await settle()
-  end()
-  for (const id of Object.keys(lines)) {
-    assert.ok(statSync(new URL('../public/voice/' + id + '.mp3', import.meta.url)).size > 1024)
-    if (id === 'dienst') continue
-    await voice.say([id])
-    end()
-    assert.ok(voice.cache.size <= 5)
-  }
-  const n = requests.length
-  await voice.say(['werkstatt'])
-  end()
-  assert.equal(requests.length, n)
-  await voice.say(['dienst'])
-  assert.equal(requests.length, n + 1)
-})
-
-test('native MP3 playback works without Web Audio and stops on mute', async t => {
-  const { audio, voice, run } = setup(t)
+test('native MP3 fallback stays silent in play and is stopped when leaving results', async t => {
+  const { audio, voice } = setup(t)
   audio.ctx = undefined
   const played = []
   class NativeAudio {
@@ -194,31 +205,36 @@ test('native MP3 playback works without Web Audio and stops on mute', async t =>
     if (original) globalThis.Audio = original
     else delete globalThis.Audio
   })
-  voice.start(run, stagesForMenu[0])
+  const { run, ticks } = approach(voice)
+  ticks(HZ)
+  assert.equal(played.length, 0)
+  voice.finish(run, false)
   await settle()
-  assert.equal(played[0].url, './voice/dienst.mp3?v=2')
+  assert.equal(played[0].url, './voice/stau1.mp3?v=3')
   played[0].onended()
   assert.equal(voice.active, null)
-  voice.finish(run)
-  voice.enable(false)
-  await settle()
+  await voice.replay()
+  voice.pause()
   assert.equal(played[1].paused, true)
   assert.equal(voice.active, null)
 })
 
-test('a quick double flash gets the reminder only, and pausing clears pending comments', async t => {
-  const { voice, run, end, say, heard } = setup(t)
-  voice.start(run, stagesForMenu[0])
-  await settle()
-  end()
-  await say(7, { flash: 1 })
-  assert.deepEqual(heard(), ['dienst'])
-  await say(.25, { flash: 1 })
-  assert.deepEqual(heard(), ['dienst', 'morse'])
-  end()
-  await say(12, { flash: 0 })
-  await say(.2, { flash: 1 })
-  voice.pause()
-  await say(.6, { flash: 0 })
-  assert.deepEqual(heard(), ['dienst', 'morse'])
+test('each score category rotates lines with matching text and recordings', () => {
+  const ids = new Set()
+  for (const [seconds, flashes, record, size] of [
+    [0,0,false,6], [0,0,true,4], [1,0,false,4], [2,0,false,4],
+    [3,0,false,4], [0,2,false,4], [0,3,false,4],
+  ]) {
+    const voice = new DriverVoice({enabled: false})
+    for (let i = 0; i < size; i++) {
+      const { run, ticks, flash } = approach(voice)
+      ticks(seconds * HZ)
+      for (let n = 0; n < flashes; n++) flash()
+      const id = voice.finish(run, record)
+      assert.ok(lines[id], id)
+      assert.ok(!ids.has(id), id)
+      ids.add(id)
+    }
+  }
+  for (const id of ids) assert.ok(statSync(new URL('../public/voice/' + id + '.mp3', import.meta.url)).size > 1024)
 })

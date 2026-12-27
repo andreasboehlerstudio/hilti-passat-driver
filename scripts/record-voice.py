@@ -113,6 +113,31 @@ DIRECTION = {
     "tor":       [(5,.87,155), (7,.83,0)],
     "werkstatt": [(0,.825,220), (5,.885,0)],
     "probe":     [(5,.87,200), (0,.9,0)],
+    # Score screen. Each reaction is one take, without inserted pauses.
+    # Gradually move from the sales pitch towards disbelief and frustration.
+    "rekord1":   [(3,.795,0)],
+    "rekord2":   [(5,.86,0)],
+    "rekord3":   [(3,.86,0)],
+    "rekord4":   [(0,.845,0)],
+    "stau1":     [(3,.85,0)],
+    "stau2":     [(0,.835,0)],
+    "stau3":     [(3,.87,0)],
+    "stau4":     [(4,.84,0)],
+    "stau5":     [(5,.85,0)],
+    "stau6":     [(5,.82,0)],
+    "stau7":     [(7,.82,0)],
+    "stau8":     [(5,.825,0)],
+    "stau9":     [(1,.805,0)],
+    "stau10":    [(7,.79,0)],
+    "stau11":    [(1,.78,0)],
+    "stau12":    [(7,.815,0)],
+    "blitz1":    [(5,.835,0)],
+    "blitz2":    [(6,.86,0)],
+    "blitz3":    [(5,.83,0)],
+    "blitz4":    [(1,.84,0)],
+    "blitz5":    [(7,.83,0)],
+    "blitz6":    [(1,.81,0)],
+    "blitz7":    [(7,.82,0)],
 }
 
 # Pitch and articulation relax at the end of the thought. Avoid a

@@ -3,6 +3,7 @@ import { sampleRegion, overpassAhead } from './regions.js'
 import { createRouteProps } from './route-props.js'
 import { createWeather } from './weather.js'
 import { graphicsProfile } from './device.js'
+import { adaptiveResolution } from './resolution.js'
 import { chaseCamera, steeringAngle } from './chase.js'
 import {makeLens} from './optics.js'
 import { createPassat, updatePassat } from './passat.js'
@@ -10,16 +11,7 @@ import { createTrafficVehicle, signalVehicle, trafficReflections } from './traff
 import { buildRoad, alignment } from './road.js'
 import { landscape } from './landscape.js'
 
-function paintMap(width,height,paint){
-  const element=document.createElement('canvas')
-  element.width=width
-  element.height=height
-  paint(element.getContext('2d'))
-  const tex=new T.CanvasTexture(element)
-  tex.colorSpace=T.SRGBColorSpace
-  tex.anisotropy=4
-  return tex
-}
+import { paintMap,fleetLogo } from './fleet-logo.js'
 
 export async function loadImages(){
   const loader=new T.TextureLoader()
@@ -32,13 +24,7 @@ export async function loadImages(){
   grove.anisotropy=4
   trees.anisotropy=4
   grove.colorSpace=trees.colorSpace=valley.colorSpace=T.SRGBColorSpace
-  const path=new DOMParser().parseFromString(svg,'image/svg+xml').querySelector('path')
-  const logo=paintMap(1050,150,ctx=>{
-    ctx.scale(2.5,2.5)
-    ctx.translate(-31,-26.7)
-    ctx.fillStyle='white'
-    ctx.fill(new Path2D(path.getAttribute('d')))
-  })
+  const logo=fleetLogo(svg)
   const environment=paintMap(2048,1024,ctx=>{
     ctx.fillStyle='#809aba'
     ctx.fillRect(0,0,2048,1024)
@@ -63,7 +49,7 @@ export async function loadImages(){
   return {valley,trees,logo,environment,gravel,wood,grove}
 }
 
-export function shadowMaker(){
+export function shadowMaker(scene){
   const shadow=paintMap(192,256,ctx=>{
     ctx.shadowColor='#000'
     ctx.shadowBlur=15
@@ -77,6 +63,54 @@ export function shadowMaker(){
   cast.opacity=.38
   cast.color.setHex(0x171420)
   const plane=new T.PlaneGeometry(1,1)
+  // The postcard renderer only needs a static shadow for its hero car.
+  // During a drive the contact and sun shadows share two draws for all cars.
+  if(scene){
+    const layers=[contact,cast].map((material,i)=>{
+      const batch=new T.InstancedMesh(plane,material,256)
+      batch.count=0
+      batch.renderOrder=i?1:2
+      batch.frustumCulled=false
+      batch.instanceMatrix.setUsage(T.DynamicDrawUsage)
+      scene.add(batch)
+      return batch
+    })
+    const fleet=[]
+    const register=(group,w,l)=>fleet.push({group,w,l})
+    const matrix=new T.Matrix4()
+    register.project=(frame,bearing,light,weather)=>{
+      const strength=light*(1-weather.cloud*.96)
+      cast.opacity=.38*strength
+      contact.opacity=.79-.19*weather.wet
+      const reach=Math.min(5.3,1.22/(frame.sunY+.16))
+      const dx=-Math.sin(bearing)*reach,dz=Math.cos(bearing)*reach
+      for(const batch of layers)batch.count=0
+      for(const {group,w,l} of fleet){
+        if(!group.visible)continue
+        const {x,y,z}=group.position
+        const slope=(frame.y(-z-1)-frame.y(-z+1))*.5
+        // Both directions use the same world-space sun and grade.
+        const yaw=group.rotation.y
+        const c=Math.abs(Math.cos(yaw)),s=Math.sin(yaw)*Math.sign(Math.cos(yaw))
+        for(let i=0;i<2;i++){
+          if(i&&(strength<.02||z< -210))continue
+          const batch=layers[i]
+          const wide=w*(i?1.57:1.415)
+          const length=l*(i?1.13:1.15)
+          const offset=i?.47:0
+          const xz=-s*length-i*dx,zz=-c*length-i*dz
+          const wx=c*wide,wz=-s*wide
+          matrix.set(wx,xz,0,x+offset*dx,
+            wz*slope,zz*slope,1,y+.027+offset*dz*slope,
+            wz,zz,0,z+offset*dz,
+            0,0,0,1)
+          batch.setMatrixAt(batch.count++,matrix)
+        }
+      }
+      for(const batch of layers)batch.instanceMatrix.needsUpdate=true
+    }
+    return register
+  }
   return (group,w,l)=>{
     for (const mat of [contact,cast]) {
       const mesh=new T.Mesh(plane,mat)
@@ -163,7 +197,7 @@ export async function createDrive(canvas,mode='auto') {
   scene.add(bounce)
   const light=new T.SpotLight(0xdbf4ff,0,130,.235,.63,1.22)
   scene.add(light,light.target)
-  const addShadow=shadowMaker()
+  const addShadow=shadowMaker(scene)
   const weather=createWeather(scene,profile)
   const region=scene.userData.region=sampleRegion(0)
   let climate='auto'
@@ -187,36 +221,18 @@ export async function createDrive(canvas,mode='auto') {
   const reflectTraffic=trafficReflections(trees,valley)
   const cars=vehicles(scene,addShadow)
   let stageStart=0
-  let quality=1, steady=0
+  let resolution=adaptiveResolution(profile)
   function resize(){
     camera.aspect=innerWidth/innerHeight
     const cap=Math.min(profile.pixelRatio,Math.sqrt(profile.maxPixels/(innerWidth*innerHeight)))
-    renderer.setPixelRatio(quality*cap)
-    renderer.setSize(innerWidth,innerHeight,false)
+    renderer.setDrawingBufferSize(innerWidth,innerHeight,resolution.scale*cap)
   }
   window.addEventListener('resize',resize)
   resize()
 
-  let measured=0, frames=0
   function draw(run,brake,dt=1/60,shot=null){
-    if(run.tick===0) {
-      measured=frames=0
-    }
-    if (!shot&&profile.mode!=='ultra'&&dt>0&&dt<.2) {
-      measured+=dt
-      frames++
-      if(measured>=1.15 && frames>=14){
-        const average=measured/frames
-        const next=average>.026 ? Math.max(.58,quality*.83)
-          : average<.018 && ++steady>=3 ? Math.min(1,quality+.08) : quality
-        if(average>=.018 || next!==quality)steady=0
-        if(next!==quality){
-          quality=next
-          resize()
-        }
-        measured=frames=0
-      }
-    }
+    if(run.tick===0)resolution.restart()
+    if(!shot&&resolution.sample(dt))resize()
     const frame=alignment(run.distance+(shot?0:stageStart))
     sampleRegion(frame.distance,region)
     frame.sunX=region.bearing*T.MathUtils.clamp(camera.aspect*1.25,.42,1)
@@ -250,6 +266,7 @@ export async function createDrive(canvas,mode='auto') {
     scene.environmentIntensity=(.51+.29*daylight)*(1-.45*overcast+.18*sky.snow)
     scene.environmentIntensity*=.58+.42*lightLevel
     bounce.intensity*=lightLevel
+    addShadow.project(frame,sunBearing,direct*lightLevel,sky)
     chaseCamera(camera,run,frame,profile)
     if(shot){
       const p=shot.progress
@@ -276,8 +293,7 @@ export async function createDrive(canvas,mode='auto') {
     if(profile.mode===next)return
     Object.assign(profile,graphicsProfile(next))
     switchCar()
-    quality=1
-    measured=frames=steady=0
+    resolution=adaptiveResolution(profile)
     resize()
   }
   return draw

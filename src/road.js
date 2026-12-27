@@ -40,7 +40,7 @@ function grainMap() {
 function roadSurface(gravel) {
   return new T.ShaderMaterial({
     uniforms: {
-      coast:{value:new T.Color()},sunAngle:{value:0},hot:{value:0},dusk:{value:0},lightLevel:{value:1},shade:{value:1},pasture:{value:0},haze:{value:new T.Color()},
+      tide:{value:0},coastShift:{value:0},coast:{value:new T.Color()},sunAngle:{value:0},hot:{value:0},dusk:{value:0},lightLevel:{value:1},shade:{value:1},pasture:{value:0},haze:{value:new T.Color()},
       wet:{value:0},cloud:{value:0},snow:{value:0},rear:{value:Array.from({length:4},()=>new T.Vector2())},
       aggregate:{value:gravel}, bridge:{value:0}, gantry:{value:0}, grain: {value:grainMap()}, travel: {value:0}, playerX: {value:0}, flash: {value:0},
     },
@@ -56,7 +56,7 @@ function roadSurface(gravel) {
     fragmentShader: `
       uniform sampler2D grain, aggregate;
       uniform float bridge, gantry, wet, cloud, snow;
-      uniform float sunAngle,hot,dusk,lightLevel,shade,pasture;
+      uniform float tide,coastShift,sunAngle,hot,dusk,lightLevel,shade,pasture;
       varying float water;
       uniform vec3 coast,haze;
       uniform vec2 rear[4];
@@ -105,11 +105,17 @@ function roadSurface(gravel) {
         float paint = max(line(distanceFromEdge,.094),line(abs(stripe)-1.875,.086)*dashes*step(.5,distanceFromEdge));
         base = mix(base,vec3(.99,.967,.902)+.105*grit,paint*(.908+.09*fine+.316*rock));
         if(asphalt < 0.) {
-          base = mix(vec3(.29,.284,.205),vec3(.438,.445,.194),smoothstep(.0,.8,-asphalt));
-          base=mix(base,vec3(.73,.54,.31),hot);
-          base=mix(base,vec3(.68,.63,.24),pasture*smoothstep(-.05,.48,sin(x*.07+s*.012)));
-          base += grit*.15 + fine*.1 + dust*.11 + .16*noiseAt(p*.00057);
-          base *= .66+.31*smoothstep(-.8,1.0,cos(x*1.23+s*.079)+.8*dust);
+          float meadow=texture2D(grain,p*.000046).r;
+          float furrow=sin(.71*x+.172*s+1.5*meadow);
+          float grass=noiseAt(p*vec2(.0022,.00093));
+          vec3 green=mix(vec3(.216,.289,.136),vec3(.524,.536,.229),meadow);
+          green=mix(green,vec3(.70,.518,.305),hot*(.75+.47*meadow));
+          float plot=smoothstep(.45,.51,meadow+.18*sin(x*.049+s*.019));
+          green=mix(green,vec3(.70,.56,.236),plot*pasture);
+          green*=.91+.084*pasture*furrow+.39*grass+.22*fine;
+          base = mix(vec3(.29,.284,.205),green,smoothstep(.0,.8,-asphalt+.21*grit));
+          base += grit*.15 + fine*.08 + dust*.086 + .12*noiseAt(p*.00057);
+          base *= .75+.27*smoothstep(-.8,1.0,cos(x*1.23+s*.079)+.8*dust);
         }
         if(wet>.001){
           // Broad sky reflection at grazing angles. Wheel tracks break up the
@@ -145,25 +151,38 @@ function roadSurface(gravel) {
         float shadeMask = (1.-smoothstep(4.5,5.4,pier)) + (1.-smoothstep(1.3,1.8,steel)) * smoothstep(1.,3.,x);
         base *= mix(vec3(1.),vec3(.54,.65,.76),clamp(shadeMask,0.,1.));
         float rail = smoothstep(-2.01,-1.92,x)*(1.-smoothstep(-1.58,-1.47,x));
-        float postDist = abs(mod(s+5.+(x+2.7)*2.5,4.)-2.);
+        float postDist = abs(mod(s+5.+(x+2.7)*2.5+2.,4.)-2.);
         float post = line(postDist,.078)*smoothstep(-2.72,-2.61,x)*(1.-smoothstep(-1.55,-1.47,x));
-        base *= 1.-light*(1.-cloud*.7)*(.28*rail+.23*post*(1.-rail));
+        float nearestRail=min(abs(laneX+2.69),abs(laneX-12.41));
+        float footing=1.-smoothstep(.0,.54,nearestRail);
+        float railRoot=1.-smoothstep(.06,.32,abs(mod(s+7.,4.)-2.));
+        base *= (1.-.33*footing*(.53+.47*railRoot))*(1.-light*(1.-cloud*.7)*(.28*rail+.23*post*(1.-rail)));
         float beam = exp(-pow(abs((x-playerX)/(.65+.16*max(z,0.))),2.));
         base += vec3(.42,.52,.62)*flash*beam*smoothstep(2.,6.,z)*(1.-smoothstep(8.,60.,z));
         base*=mix(vec3(1.),vec3(.63,.72,.93),dusk)*(.77+.23*lightLevel);
         base+=vec3(.10,.096,.076)*beam*dusk*smoothstep(1.,8.,z)*(1.-smoothstep(20.,90.,z));
+        // Pack a signed ripple into the otherwise unused alpha of visible
+        // water. The lens can reuse the rendered skyline without another pass.
+        float mask=1.;
         if(water>.001){
-          float swell=noiseAt(p*vec2(.00023,.0016))+.65*noiseAt(p*vec2(.00047,.012));
-          float sparkle=texture2D(aggregate,p*vec2(.021,.18)).r;
-          vec3 sea=mix(coast,haze,.35*smoothstep(8.,158.,z));
-          sea+=swell*.095+.049*fine+vec3(.52,.56,.58)*smoothstep(.42,.85,sparkle+.38*swell);
-          float angle=abs(x/max(z+7.,1.)-sunAngle+.29*swell);
-          sea+=vec3(.93,.73,.47)*(1.-cloud)*exp(-9.*angle)*(.34+.68*sparkle+.21*fine);
-          base=mix(base,sea,smoothstep(.03,.93,water));
+          vec2 pos=vec2(x+coastShift,s);
+          float swell=texture2D(grain,pos*vec2(.00016,.00053)+vec2(.17,.13)*tide,-.9).r-.5;
+          float chop=texture2D(grain,pos*vec2(.00086,.0043)-vec2(.1,.67)*tide,-1.7).r-.5;
+          float crest=texture2D(grain,pos*vec2(.0017,.008)+swell*.004,-2.).r-.5;
+          float wave=swell*.48+.74*chop+.39*crest;
+          float grazing=smoothstep(8.,158.,z);
+          vec3 sea=mix(coast,haze,.15+.42*grazing);
+          sea*=.78+.22*smoothstep(12.,44.,abs(x))+.38*wave;
+          sea+=vec3(.11,.134,.15)*smoothstep(.17,.41,wave);
+          float angle=abs(atan(x-playerX,max(z+7.,1.))-sunAngle+.29*wave);
+          sea+=vec3(.93,.65,.39)*(1.-cloud)*exp(-9.*angle)*(.34+.68*smoothstep(-.1,.38,wave));
+          sea*=.65+.35*smoothstep(.35,1.,water);
+          base=mix(base,sea,smoothstep(.1,.98,water));
+          if(water>.92)mask=.25+.42*wave;
         }
         vec3 mist=mix(haze,mix(vec3(.53,.60,.68),vec3(.82,.87,.92),snow),cloud);
         base = mix(base,mist,smoothstep(55.-cloud*18.,554.-cloud*263.,z));
-        gl_FragColor = sRGBTransferEOTF(vec4(base,1.));
+        gl_FragColor = sRGBTransferEOTF(vec4(max(base,vec3(0.)),mask));
       }`,
   })
 }
@@ -246,7 +265,9 @@ export function buildRoad(scene,gravel,wood) {
     const u=surface.uniforms
     const area=scene.userData.region
     u.coast.value.copy(area.sea)
-    u.sunAngle.value=frame.sunX
+    u.tide.value=(run.tick/60)*.0016
+    u.coastShift.value=33.72*Math.sin(frame.distance/281-.6)+6.273*Math.sin(frame.distance/123+1.24)
+    u.sunAngle.value=frame.sunX-frame.heading
     u.hot.value=area.dry
     u.lightLevel.value=area.brightness
     u.haze.value.copy(scene.fog.color).convertLinearToSRGB()
@@ -256,7 +277,10 @@ export function buildRoad(scene,gravel,wood) {
     u.wet.value=wet
     u.cloud.value=cloud
     u.snow.value=snow
-    metal.color.setRGB(1-.21*cloud,1-.08*cloud,1)
+    metal.color.setRGB(1-.21*cloud-.37*area.dusk,1-.08*cloud-.23*area.dusk,1-.12*area.dusk)
+    metal.color.multiplyScalar(.81+.19*area.brightness)
+    markers.material.color.setRGB(.88-.47*area.dusk,.86-.38*area.dusk,.83-.24*area.dusk)
+    reflect.material.color.setRGB(1,.95-.16*area.dusk,.8-.32*area.dusk)
     if(wet>.001){
       const rear=u.rear.value
       rear[0].set(run.x,-2.36)

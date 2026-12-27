@@ -1,21 +1,31 @@
-import { HZ } from './sim.js'
-import { LANDMARK_LEAD, routeAt } from './route.js'
+import { FLASH, HZ, LANE_WIDTH } from './sim.js'
 
-const intro = ['dienst', 'termin', 'morgen', 'fahrt']
-const cruising = ['tank', 'koffer', 'dienst', 'fahrt']
-const voiceUrl = id => './voice/' + id + '.mp3?v=2'
-const indicator = ['blinker', 'hebel', 'links']
-const slow = ['lahm', 'pause']
-const accident = ['blech', 'tor', 'werkstatt', 'probe']
+const normal = ['probe', 'blech', 'werkstatt', 'tor', 'pause', 'fahrt']
+const best = ['rekord1', 'rekord2', 'rekord3', 'rekord4']
+const traffic = [
+  normal,
+  ['stau1', 'stau2', 'stau3', 'stau4'],
+  ['stau5', 'stau6', 'stau7', 'stau8'],
+  ['stau9', 'stau10', 'stau11', 'stau12'],
+]
+const doubleFlash = ['blitz1', 'blitz2', 'blitz3', 'morse']
+const repeatedFlash = ['blitz4', 'blitz5', 'blitz6', 'blitz7']
+const voiceUrl = id => './voice/' + id + '.mp3?v=3'
 
-// Presentation only. Never consume the simulation's seeded random stream
-// or put voice state into leaderboard replays.
+// Choose from a single encounter. Never combine one driver's delay with
+// another driver's signals, even after hundreds of kilometres on the road.
+function response(level, flashes) {
+  if (level === 3 && flashes >= 3) return repeatedFlash
+  if (level === 2 && flashes >= 2) return doubleFlash
+  return traffic[level]
+}
+
 export class DriverVoice {
   constructor(audio) {
     this.audio = audio
     this.enabled = true
     this.cache = new Map()
-    this.recent = []
+    this.unplayed = new Map()
     this.active = null
   }
 
@@ -30,110 +40,82 @@ export class DriverVoice {
     return this.enabled && enabled && playable && !globalThis.document?.hidden
   }
 
-  start(run, stage) {
+  start(run) {
     this.pause()
     this.run = run
-    this.finished = false
-    this.offset = stage?.start ?? 0
-    this.destination = run.distance + routeAt(this.offset + run.distance).remaining
-    this.citySpoken = false
-    this.singleFlashAt = null
-    this.passed = new Set()
-    this.passes = -1
-    this.remember(run)
-    this.cooldown()
-    this.say(intro, .68)
-  }
-
-  // Read only transitions. An overtake remains in the traffic array for
-  // several frames and the render loop can span multiple simulation ticks.
-  remember(run) {
+    this.line = null
     this.tick = run.tick
-    this.flash = run.flash
-    this.blink = run.indicator
-    this.slow = run.slow
-    this.speed = run.speed
-    if (run.overtakeCount === this.passes) return
-    this.passes = run.overtakeCount
-    const passed = run.cars.filter(c => c.passed)
-    const fresh = passed.filter(c => !this.passed.has(c.id))
-    this.passed = new Set(passed.map(c => c.id))
-    return fresh.find(c => c.kind === 'formula' || c.kind === 'sport') || fresh.find(c => c.flashed)
+    this.held = !!(run.previousSignals & FLASH)
+    this.target = null
+    this.peak = 0
+    this.peakFlashes = 0
+    this.observe(run)
   }
 
-  cooldown() {
-    const now = this.run.tick
-    this.rareAt = now + 6 * HZ
-    this.eventAt = now + 11 * HZ
-    this.nextAt = now + (14 + Math.random() * 8) * HZ
+  // Snapshot before the next physics step. The game signals the nearest car
+  // before moving the Passat and traffic. A responding car's reserved lane
+  // can change long before it actually moves over the white line.
+  observe(run) {
+    let car = null
+    if (run.x < LANE_WIDTH / 2) {
+      for (const other of run.cars) {
+        if (other.z > 0 && other.x < LANE_WIDTH / 2 && (!car || other.z < car.z)) car = other
+      }
+    }
+    const closing = car ? (run.speed - car.speed) / 3.6 : 0
+    const reach = Math.max(140, closing * (car?.boxed ? 3.3 : 3) + 8)
+    const target = car && closing > 0 && car.z <= reach ? car.id : null
+    if (target !== this.target) {
+      this.target = target
+      this.wait = 0
+      this.flashes = 0
+    }
+    // A car may be in headlight range but still minutes away from causing
+    // a delay. Use a short headway or about three seconds to catch it.
+    this.close = target !== null && car.z <= Math.max(35, closing * 3.3 + 5)
   }
 
-  update(run) {
-    if (this.run !== run || this.finished || run.crashed) return
-    const tick = run.tick
-    const flashed = run.flash > Math.max(0, this.flash - (tick - this.tick) / 15) + .001
-    // Give the driver a moment to react. A second tap in this window
-    // turns a polite request into a pointed reminder, never two clips.
-    const double = flashed && this.singleFlashAt !== null && tick <= this.singleFlashAt
-    const blink = run.indicator && !this.blink
-    const slowing = run.slow && !this.slow
-    const speedBefore = this.speed
-    const overtaken = this.remember(run)
-    const remaining = this.destination - run.distance
-    const arrived = remaining <= 0
-    const approach = !this.citySpoken && remaining <= LANDMARK_LEAD + run.speed / 3.6 * 1.65
-    if (arrived) {
-      this.destination = run.distance + routeAt(this.offset + run.distance).remaining
-      this.citySpoken = false
+  // Called once after each simulation tick, including the final collision.
+  // No downloads, audio, random numbers or simulation mutations while driving.
+  update(run, mask) {
+    if (this.run !== run || this.line || run.tick <= this.tick) return
+    this.tick = run.tick
+    const pressed = !!(mask & FLASH)
+    if (this.target !== null) {
+      if (this.close) this.wait++
+      if (pressed && !this.held) this.flashes++
+      const seconds = this.wait / HZ + this.flashes * .25
+      const level = Math.min(3, Math.max(Math.floor(seconds), this.flashes >= 2 ? this.flashes : 0))
+      if (level > this.peak || (level === this.peak && this.flashes > this.peakFlashes)) {
+        this.peak = level
+        this.peakFlashes = this.flashes
+      }
     }
-
-    if (!this.audible()) return this.pause()
-    if (this.active || tick < this.rareAt) return
-    if (overtaken?.kind === 'formula') return this.say(['formel', 'boxen'])
-    if (overtaken?.kind === 'sport') return this.say(['porsche', 'koffer'])
-    if (approach) {
-      this.citySpoken = !arrived
-      return this.say(arrived || remaining <= LANDMARK_LEAD ? ['navi', 'stempel'] : ['stadt', 'parkplatz'])
-    }
-    if (tick < this.eventAt) return
-    if (slowing) return this.say(slow)
-    if (blink) return this.say(indicator)
-    if (double) {
-      this.singleFlashAt = null
-      return this.say(['morse'])
-    }
-    if (flashed) {
-      if (run.cars.some(c => c.z > 0 && c.z < 24 && Math.abs(run.x - c.x) < 1.9))
-        return this.say(['tuev', 'licht'])
-      this.singleFlashAt = tick + Math.round(.48 * HZ)
-    }
-    if (this.singleFlashAt !== null) {
-      if (tick < this.singleFlashAt) return
-      this.singleFlashAt = null
-      if (!this.recent.includes('licht')) return this.say(['licht'])
-    }
-    if (overtaken?.flashed && !this.recent.includes('danke')) return this.say(['danke'])
-    if (run.speed >= 400 && speedBefore < 400) return this.say(['flug'])
-    if (run.speed >= 300 && speedBefore < 300) return this.say(['tempo'])
-    if (tick < this.nextAt) return
-    if (run.slow) return this.say(slow)
-    const options = [...cruising]
-    if (run.indicator) options.push(...indicator)
-    if (run.speed >= 250) options.push('blitzer')
-    if (run.speed >= 300) options.push('tempo')
-    if (run.speed >= 400) options.push('flug')
-    this.say(options)
+    this.held = pressed
+    this.observe(run)
   }
 
-  finish(run) {
-    if (this.run !== run || this.finished) return
-    this.finished = true
-    this.pause()
-    this.say(accident, .7)
+  // The result screen owns playback. Its caption and replay always refer to
+  // the exact same line, even with muted sound or a failed audio download.
+  finish(run, record) {
+    if (!run || run !== this.run) return null
+    if (this.line) return this.line
+    const pool = record && !this.peak ? best : response(this.peak, this.peakFlashes)
+    // Exhaust each pool before cycling, avoiding repeats across its boundary.
+    let remaining = this.unplayed.get(pool)
+    if (!remaining?.length) {
+      remaining = pool.slice()
+      this.unplayed.set(pool, remaining)
+    }
+    const choices = remaining.filter(id => id !== this.lastLine)
+    this.line = choices[Math.floor(Math.random() * choices.length)]
+    remaining.splice(remaining.indexOf(this.line), 1)
+    this.lastLine = this.line
+    this.replay()
+    return this.line
   }
 
   pause() {
-    this.singleFlashAt = null
     const job = this.active
     if (!job) return
     this.active = null
@@ -149,13 +131,7 @@ export class DriverVoice {
       job.source.onended = null
       try { job.source.stop() } catch { /* already stopped */ }
       job.source.disconnect()
-      this.audio.duck?.(false)
     }
-  }
-
-  notePlayed(id) {
-    this.recent.push(id)
-    if (this.recent.length > 6) this.recent.shift()
   }
 
   async buffer(id, ctx, signal) {
@@ -172,59 +148,35 @@ export class DriverVoice {
     return buffer
   }
 
-  async say(lines, delay = 0) {
-    if (!this.audible() || this.active) return
-    const fresh = lines.filter(id => !this.recent.includes(id))
-    const pool = fresh.length ? fresh : lines.filter(id => id !== this.recent.at(-1))
-    if (!pool.length) return
-    const id = pool[Math.floor(Math.random() * pool.length)]
-    this.singleFlashAt = null
+  async replay() {
+    if (!this.line || !this.audible()) return
+    this.pause()
     const { ctx, master } = this.audio
-    const when = (ctx?.currentTime ?? 0) + delay
     const job = { controller: new AbortController() }
+    const stop = () => { if (this.active === job) this.pause() }
     this.active = job
-    this.cooldown()
-    // Never let a stalled download block later lines or comment on an old event.
-    job.timeout = setTimeout(() => { if (this.active === job) this.pause() }, lines === intro ? 8000 : 3500)
+    job.timeout = setTimeout(stop, 5000)
     try {
       // WebViews without Web Audio can still play MP3 via a media element.
       if (!ctx) {
-        const media = job.media = new Audio(voiceUrl(id))
+        const media = job.media = new Audio(voiceUrl(this.line))
         media.volume = .78
-        media.onerror = () => { if (this.active === job) this.pause() }
-        media.onended = () => {
-          if (this.active !== job) return
-          this.pause()
-          this.cooldown()
-          if (lines === intro) this.eventAt = this.rareAt
-        }
+        media.onerror = media.onended = stop
         await media.play()
-        if (this.active !== job) return
-        clearTimeout(job.timeout)
-        job.timeout = setTimeout(media.onerror, 5500)
-        return this.notePlayed(id)
+        if (this.active === job) clearTimeout(job.timeout)
+        return
       }
-      const buffer = await this.buffer(id, ctx, job.controller.signal)
+      const buffer = await this.buffer(this.line, ctx, job.controller.signal)
       if (this.active !== job) return
-      if (!this.audible() || this.audio.ctx !== ctx) return this.pause()
+      if (!this.audible() || this.audio.ctx !== ctx) return stop()
       clearTimeout(job.timeout)
       const source = job.source = ctx.createBufferSource()
       source.buffer = buffer
       source.connect(master)
-      source.onended = () => {
-        if (this.active !== job) return
-        this.active = null
-        source.disconnect()
-        this.audio.duck?.(false)
-        this.cooldown()
-        if (lines === intro) this.eventAt = this.rareAt
-      }
-      this.audio.duck?.(true)
-      source.start(Math.max(when, ctx.currentTime))
-      this.notePlayed(id)
+      source.onended = stop
+      source.start()
     } catch {
-      // Silence an unavailable clip without affecting the game or its engine sound.
-      if (this.active === job) this.pause()
+      stop()
     }
   }
 }

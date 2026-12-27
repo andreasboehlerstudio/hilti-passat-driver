@@ -1,24 +1,25 @@
+import { rollingGear } from './passat-wheels.js'
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 
 // Metres, +Z at the tail. Each horizontal section describes height, half-width,
-// tailgate depth and nose depth. Close section pairs form the bumper creases.
+// and tailgate depth. Close section pairs form the bumper creases.
 const sections = [
-  [.205, .825, 2.227, -2.245], [.23, .876, 2.30, -2.32],
-  [.268, .893, 2.35, -2.383], [.327, .906, 2.397, -2.42],
-  [.352, .91, 2.415, -2.43], [.368, .914, 2.428, -2.438],
-  [.418, .922, 2.444, -2.448], [.438, .924, 2.443, -2.447],
-  [.454, .925, 2.434, -2.441], [.48, .927, 2.387, -2.431],
-  [.493, .928, 2.377, -2.427], [.525, .929, 2.374, -2.425],
-  [.608, .93, 2.385, -2.419], [.633, .931, 2.398, -2.414],
-  [.649, .931, 2.402, -2.408], [.656, .93, 2.399, -2.404],
-  [.682, .927, 2.384, -2.393], [.746, .923, 2.369, -2.372],
-  [.817, .922, 2.368, -2.333], [.865, .923, 2.372, -2.29],
-  [.91, .926, 2.371, -2.254], [.925, .923, 2.368, -2.23],
-  [.939, .916, 2.36, -2.19], [.955, .896, 2.337, -2.126],
-  [.976, .868, 2.308, -1.73], [.99, .846, 2.287, -1.31],
+  [.205, .825, 2.227], [.23, .876, 2.30],
+  [.268, .893, 2.35], [.327, .906, 2.397],
+  [.352, .91, 2.415], [.368, .914, 2.428],
+  [.418, .922, 2.444], [.438, .924, 2.443],
+  [.454, .925, 2.434], [.48, .927, 2.387],
+  [.493, .928, 2.377], [.525, .929, 2.374],
+  [.608, .93, 2.385], [.633, .931, 2.398],
+  [.649, .931, 2.402], [.656, .93, 2.399],
+  [.682, .927, 2.384], [.746, .923, 2.369],
+  [.817, .922, 2.368], [.865, .923, 2.372],
+  [.91, .926, 2.371], [.925, .923, 2.368],
+  [.939, .916, 2.36], [.955, .896, 2.337],
+  [.976, .868, 2.308], [.99, .846, 2.287],
 ]
-const wheels = [-1.365, 1.52]
+const wheels = [-1.511, 1.33]
 const { cos, sin, PI, abs } = Math
 const { lerp, smoothstep } = THREE.MathUtils
 
@@ -215,9 +216,44 @@ function glassArtwork() {
   })
 }
 
+// The B9 wheel openings share a single centre with the moving tyres. Use
+// radiused cut-outs, a painted return and a dark inner liner at both axles.
+const wheelGap = .377, outerArch = .421
+const frontJoint = -1.965, rearJoint = 1.868
+const belt = z => .861 + z * .05
+const topEdge = z => .99 - .135 * Math.max(0, (-.985-z)/1.106) ** 1.65
+const archHeight = (d,r) => .343 + Math.sqrt(Math.max(0,r*r - d*d))
+const profileWidth = (z,y) => {
+  const high = belt(z), top=topEdge(z)
+  const t = smoothstep(y, .215,.38)
+  const strength = smoothstep(z,-1.89,-1.31)*(1-smoothstep(z,1.35,1.945))
+  const pinch = .035*strength*(1-smoothstep(y,.413,.682))
+  const cut = smoothstep(y,high-.053,high-.003)*(1-smoothstep(y,high+.008,high+.029))
+  const crownLine = .908+.008*sin((y-.51)*5) + .008*cut
+  const sill = .868 + .022*smoothstep(y,.192,.25) - .012*smoothstep(y,.274,.32)
+  let x = lerp(sill,crownLine-pinch,t)
+  const shoulder = Math.min(high+.017,top-.037)
+  const topWidth = .846 + .054 * Math.max(0,(-.985-z)/1.07)
+  x=lerp(x,topWidth,smoothstep(y,shoulder,top))
+  const dz=Math.min(abs(z-wheels[0]),abs(z-wheels[1]))
+  const radius=Math.hypot(dz,Math.max(0,y-.343))
+  return lerp(x,.931-.013*Math.max(0,(.342-y)/.15),1-smoothstep(radius,.414,.566))
+}
+const flankPoint = (side,z,y,out=0) => [side*(profileWidth(z,y)+out),y,z]
+
+// The entire front shares this skin, including the projector beds and
+// grille. Insetting each corner avoids the flat plane across the nose.
+const lid = s => .765 + .09*s*s
+function nose(x,y,offset=0){
+  const u = abs(x)/.9
+  const arch = .052*u*u + .061*u**6 + .156*u**18
+  const depth = 2.464 - .055*smoothstep(y,.405,.68) - .049*smoothstep(y,.68,.80)
+    - .058*(1-smoothstep(y,.192,.27)) - .038*smoothstep(y,.318,.477)*(1-smoothstep(y,.5,.602))
+  return [x,y, -depth + arch - offset]
+}
+
 function bodywork(add, mat, compact) {
-  const { paint, trim, chrome, black } = mat
-  // Compose both parts of the fleet livery with the original wordmark.
+  const {paint,trim,chrome,black}=mat
   const doorInfo = new THREE.MeshBasicMaterial({
     map: texture(512, 132, ctx => {
       ctx.fillStyle = '#fff'
@@ -228,60 +264,304 @@ function bodywork(add, mat, compact) {
     }),
     color: 0xe7e7e7, alphaTest: .35, toneMapped: false,
   })
-  // Keep the sharp creases on the tailgate. Less detail is visible on the
-  // nose and flanks through the fixed chase camera.
-  const flanks = [0, 3, 5, 7, 9, 12, 14, 17, 20, 22, 23, 24, 25].map(i => sections[i])
-  for (const rear of [true, false]) {
-    const profile = rear ? sections : flanks
-    const columns = rear ? (compact ? 30 : 48) : 12
-    add(paint, surface(columns, profile.length - 1, (u, v, i, j) => {
-      const [y, w, z, nose] = profile[j]
-      const ratio = sin((u - .5) * PI)
-      return rear ? tail(ratio * w, y) : [-ratio * w, y, nose + crown(ratio)]
-    }))
+  add(paint, surface(compact?30:48, sections.length-1, (u,v,i,j)=>{
+    const [y,w]=sections[j]
+    return tail(sin((u-.5)*PI)*w,y)
+  }))
+  const lipY=[.192,.214,.237,.263,.305,.366,.422,.473,.515,.566,.594,.628,.67,.705,.744,.765]
+  const frontLevel=(i,u)=>lipY[i]+smoothstep(lipY[i],.5,.765)*(lid(u)-.765)
+  add(paint,surface(compact?32:60,lipY.length-1,(u,v,i,j)=>{
+    const t=cos(PI*u)
+    return nose(.9*t,frontLevel(j,t))
+  }))
+  // A low centre and two rising ridges frame the bonnet. The last row
+  // is the exact lower edge of the windscreen, including its curvature.
+  function hood(u,t){
+    const s=2*u-1, a=abs(s)
+    const start=nose(.9*s,lid(s)), back=-1.31+.325*s*s
+    const z=lerp(start[2],back,t)
+    const w=lerp(.9,.846,t)
+    const crease= .55+.17*t
+    const y=lerp(lid(s),.99,t) + sin(PI*t)*(.043+.026*smoothstep(a,crease-.068,crease+.045)
+      -.019*smoothstep(a,.76,1))
+    return [s*w,lerp(y,topEdge(z),smoothstep(a,.86,1)),z]
   }
-  for (const side of [-1, 1]) {
-    add(paint, surface(compact ? 28 : 54, flanks.length - 1, (u, v, i, j) => {
-      const [y, , z, nose] = flanks[j]
-      const depth = lerp(z - crown(1), nose + crown(1), side > 0 ? u : 1 - u)
-      const dz = Math.min(abs(depth - wheels[0]), abs(depth - wheels[1]))
-      const arch = .348 + Math.sqrt(Math.max(0, .373 ** 2 - dz ** 2))
-      const raised = Math.max(y, lerp(.205, arch, 1 - smoothstep(dz, .357, .391)))
-      return [side * sectionAt(raised)[1], raised, depth]
-    }))
-    for (const axle of wheels) {
-      add(trim, surface(18, 1, (u, v) => {
-        const a = lerp(-.36, PI + .36, u)
-        const r = .361 + .017 * v
-        return [side * .932, .348 + r * sin(a), axle + r * cos(a)]
+  add(paint,surface(compact?36:72,compact?9:16,hood))
+  // Seal the whole underside, leaving the space between the wheel faces
+  // and inner fender liners free, even when seen from ground level.
+  // Composite floor guards overlap along the centre tunnel. Shallow
+  // pressed ribs and front / rear crossmembers catch grazing light.
+  const pan = (m,x,y,z,w,h,d)=>add(m,new THREE.BoxGeometry(w,h,d).translate(x,y,z))
+  pan(trim,0,.243,-.08,1.34,.1,4.32)
+  pan(black,0,.207,-.09,1.712,.035,1.991)
+  pan(trim,0,.196,-.07,.36,.046,2.117)
+  for(const z of wheels){
+    pan(black,0,.201,z,1.424,.049,.204)
+    pan(trim,0,.202,z+.173,1.142,.049,.115)
+  }
+  for(const side of [-1,1]){
+    pan(trim,.515*side,.197,-.09,.575,.041,1.903)
+    pan(black,.613*side,.22,1.87,.113,.061,.551)
+    if(!compact){
+      for(let j=0;j<4;j++)pan(trim,side*(.29+j*.142),.177,-.117,.033,.019,1.678)
+      for(let j=0;j<5;j++)pan(black,side*.351,.192,-1.827+j*.128,.498,.017,.041)
+      for(const z of wheels) for(const d of [-1,1])
+        add(black,wire([[side*.289,.191,z+d*.177],[side*.713,.221,z+d*.063]],.031,false))
+    }
+  }
+  add(trim,surface(28,1,(u,v)=>{
+    const x=(u-.5)*1.8
+    return [x,.192-.007*sin(u*PI),lerp(nose(x,.192)[2],frontJoint,v)]
+  }))
+  add(trim,surface(28,1,(u,v)=>{
+    const x=(u-.5)*1.65
+    return [x,.205,lerp(rearJoint,tail(x,.205)[2],v)]
+  }))
+  const span = (n,fn)=>Array.from({length:n+1},(_,i)=>fn(i/n))
+  for (const side of [-1,1]){
+    const at = (z,y,out=0)=>flankPoint(side,z,y,out)
+    // Rows track the shoulder crease through both door handles. Sample
+    // wheel openings by angle to keep the ends vertical on mobile.
+    const columns=[]
+    function column(z,bottom){
+      const h=belt(z), top=topEdge(z)
+      const rows=[.19,.209,.242,.265,.279,.303,.329,.36,.404,.5,.61,.695,h-.068,h-.042,h-.016,h-.003,h+.009,h+.023,(h+top)*.5,top-.011,top]
+      const prev=columns.at(-1)
+      if(prev&&prev.z===z&&prev.bottom===bottom)return
+      let level=bottom
+      const points=rows.map((n,j)=>{
+        level=Math.min(top,Math.max(j===0?bottom:n,level))
+        return at(z,level)
+      })
+      columns.push({z,bottom,points})
+    }
+    column(frontJoint,.19)
+    for (const axle of wheels){
+      const n=compact?16:32
+      column(axle-outerArch,.19)
+      for(let j=0;j<=n;j++){
+        const angle=j/n*PI
+        column(axle-outerArch*cos(angle),.343+outerArch*sin(angle))
+      }
+      column(axle+outerArch,.19)
+      if(axle===wheels[0]){
+        for(let i=1;i<20;i++)column(lerp(wheels[0]+outerArch,wheels[1]-outerArch,i/20),.19)
+      }
+      function arc(j,r){
+        if(!j)return [axle-r,.19]
+        if(j===n+2)return [axle+r,.19]
+        const a=PI*(j-1)/n
+        return [axle-r*cos(a),.343+r*sin(a)]
+      }
+      add(paint,surface(n+2,3,(u,v,i,j)=>{
+        const [z,y]=arc(i,[wheelGap,wheelGap+.007,outerArch-.008,outerArch][j])
+        return at(z,y,[-.006,.002,.001,0][j])
+      }))
+      add(trim,surface(n+2,2,(u,v,i,j)=>{
+        const [z,y]=arc(i,wheelGap-.004*v)
+        return [side*[profileWidth(z,y)-.006,.893,.636][j],y,z]
+      }))
+      add(black,surface(n+2,1,(u,v,i)=>{
+        const [z,y]=arc(i,wheelGap)
+        return [side*.639,lerp(y,.218,v),z]
       }))
     }
-    add(chrome, wire([[side * .92, .309, -.975], [side * .92, .309, 1.125]], .012, false))
-    for (const z of [-.985, .069, 1.052]) {
-      add(black, wire([.313, .552, .759, .909, .939, .956, .985].map(y =>
-        [side * (sectionAt(y)[1] + .001), y, z + .04 * y]), .0024))
-    }
-    for (const z of [-.08, .891]) {
-      if (!compact) add(trim, oval(side * .915, .853, z, .015, .032, .077))
-      add(paint, oval(side * .93, .859, z, .022, .017, .085))
-    }
-    const livery = (material, z, width, height) => add(material, surface(2, 8, (u, v) => {
-      const y = .64 + (v - .5) * height
-      return [side * (sectionAt(y)[1] + .004), y, z + side * (.5 - u) * width]
+    column(rearJoint,.19)
+    const last=columns.length-1
+    add(paint,surface(last,columns[0].points.length-1,(u,v,i,j)=>columns[side>0?last-i:i].points[j]))
+    // Round the bumper into the wheel return, and bridge the hatch recess
+    // to the rear quarter without pulling the flank into the tail lights.
+    add(paint,surface(5,lipY.length-1,(u,v,i,j)=>{
+      const a=nose(side*.9,frontLevel(j,1))
+      const b=at(frontJoint,lerp(.19,topEdge(frontJoint),(a[1]-.192)/(.855-.192)))
+      return [lerp(a[0],b[0],u)+.007*side*sin(PI*u),lerp(a[1],b[1],u),lerp(a[2],b[2],u)]
     }))
-    livery(mat.logo, -.428, .914, .131)
-    livery(doorInfo, .472, .52, .134)
+    add(paint,surface(7,sections.length-1,(u,v,i,j)=>{
+      const [y,w]=sections[j]
+      const p=tail(side*w,y)
+      const a=at(rearJoint,j===0?.19:y)
+      return [lerp(a[0],p[0],u)+side*.004*sin(PI*u),lerp(a[1],p[1],u),lerp(a[2],p[2],u)]
+    }))
+    add(paint,surface(14,2,(u,v)=>{
+      const a=hood(side>0?1:0,u)
+      const z=lerp(frontJoint,-.985,u)
+      const b=at(z,topEdge(z))
+      return a.map((n,i)=>lerp(n,b[i],v))
+    }))
+    const lower=[frontJoint,wheels[0]-wheelGap,wheels[0]+wheelGap,wheels[1]-wheelGap,wheels[1]+wheelGap,rearJoint]
+    for(let i=0;i<6;i+=2){
+      add(trim,surface(3,2,(u,v)=>{
+        const z=lerp(lower[i],lower[i+1],u)
+        return [side*lerp(.637,profileWidth(z,.19),v),.188+.002*v,z]
+      }))
+    }
+    const sillStart=wheels[0]+outerArch, sillEnd=wheels[1]-outerArch
+    add(trim,surface(20,3,(u,v)=>at(lerp(sillStart,sillEnd,u),.19+v*.051,.007)))
+    add(chrome,surface(20,1,(u,v)=>at(lerp(sillStart,sillEnd,u),.241+.01*v+.014*u,.008)))
+    const seam = points=>{
+      const path=new THREE.CatmullRomCurve3(points.map(([z,y])=>new THREE.Vector3(z,y,0)))
+      const p=path.getPoints(compact?18:32).map(({x:z,y})=>at(z,y,.0045))
+      add(black,wire(p,.0024,true,4))
+    }
+    seam([[-1.057,.267],[-1.083,.388],[-1.085,.652],[-1.068,.838],[-1.033,.936],[-.985,.99]])
+    seam([[-.082,.264],[-.091,.399],[-.10,.639],[-.084,.853],[-.065,.935],[-.047,.99]])
+    seam([[.414,.272],[.572,.322],[.665,.482],[.822,.69],[.947,.865],[.94,.94],[.898,.99]])
+    seam([[-1.054,.267],[-.61,.268],[-.079,.267],[.414,.272]])
+    for (const z of [-.254,.739]){
+      const y=belt(z)+.002
+      const x=profileWidth(z,y)
+      add(black,oval(side*(x+.002),y-.003,z,.01,.03,.106))
+      add(paint,oval(side*(x+.013),y+.008,z,.023,.019,.106))
+      if(!compact)add(chrome,wire(span(5,u=>[side*(x+.034-.008*(2*u-1)**2),y+.012,z+(u-.5)*.167]),.003))
+    }
+    const livery = (material,z,width,height)=>add(material,surface(compact?12:20,6,(u,v)=>
+      at(z+side*(.5-u)*width,.634+(v-.5)*height,.008)))
+    livery(mat.logo,-.584,.836,.125)
+    livery(doorInfo,.319,.508,.139)
+    // Bonnet shut lines and matching front wings.
+    add(trim,wire(span(14,t=>{
+      const p=hood(.5+side*(.409+.049*t),t)
+      p[1]+=.001
+      return p
+    }),.0028))
   }
-  add(trim, new THREE.BoxGeometry(1.63, .13, 4.25).translate(0, .264, 0))
-  // Close the shoulders, including the bonnet's curved outer edges.
-  add(paint, surface(18, 2, (u, v) => {
-    const t = 2 * u - 1
-    return [t * .846, .99 + .013 * sin(v * PI), lerp(2.287 - crown(t), -1.31 + crown(t), v)]
+  // Body underneath the glasshouse.
+  add(paint,surface(22,2,(u,v)=>{
+    const x=2*u-1
+    return [.846*x,.99,lerp(2.287-crown(x),-1.31+.325*x*x,v)]
   }))
-  add(paint, surface(18, 3, (u, v) => {
-    const t = 2 * u - 1
-    return [t * lerp(.846, .923, v), lerp(.99, .925, v) + .019 * sin(v * PI), lerp(-1.31, -2.23, v) + crown(t)]
+  face(add,mat,compact)
+}
+
+// The painted bumper folds around a broad, tapering Elegance grille.
+// Trace the same profile for the recess, polished louvers and the plate.
+function face(add,mat,compact){
+  const {black,trim,chrome,front,glass}=mat
+  const screen=(material,x1,x2,y1,y2,d,cols=10,rows=2)=>
+    add(material,surface(cols,rows,(u,v)=>nose(lerp(x1,x2,u),lerp(y1,y2,v),d)))
+  const grilleW=y=>.443+.294*smoothstep(y,.251,.467)-.028*smoothstep(y,.5,.572)
+  const strip = (material,y,h,w,d)=>screen(material,-w,w,y,y+h,d,compact?14:28,1)
+  for(const [material,d,dy,dx] of [[chrome,.006,0,0],[black,.009,.006,.007],[trim,.012,.014,.017]]){
+    add(material,surface(compact?16:32,compact?12:18,(u,v)=>{
+      const y=lerp(.247+dy,.571-dy,v)
+      return nose((u*2-1)*(grilleW(y)-dx),y,d)
+    }))
+  }
+  for(const y of [.274,.323,.382,.445,.507]){
+    const w=grilleW(y-.01)-.018
+    strip(black,y-.01,.023,w,.02)
+    strip(chrome,y+.003,.0056,w,.025)
+  }
+  for(let i=-6;i<=6;i++){
+    const x=i*.101
+    screen(black,x-.006,x+.006,abs(x)>.55?.364:abs(x)>.44?.32:.256,.561,.017,1,7)
+  }
+  add(black,new THREE.BoxGeometry(.115,.073,.028).translate(0,.313,-2.485))
+  add(glass,new THREE.BoxGeometry(.096,.059,.009).translate(0,.313,-2.501))
+  add(black,new THREE.BoxGeometry(.546,.129,.05).translate(0,.49,-2.459))
+  const flat = map=>new THREE.MeshBasicMaterial({map,alphaTest:.32,color:0xdfdfdf,toneMapped:false})
+  add(flat(plateArtwork()),new THREE.PlaneGeometry(.525,.113).rotateY(PI).translate(0,.491,-2.486))
+  screen(black,-.455,.455,.657,.763,.013,24,7)
+  strip(chrome,.746,.011,.451,.018)
+  strip(front,.739,.009,.449,.022)
+  strip(trim,.67,.011,.442,.017)
+  for(const side of [-1,1]){
+    for (const x of [.16,.281,.388])
+      screen(trim,side*x,side*(x+.011),.671,.719,.022,1,2)
+    // Slender outer air curtains, with the bright painted lip left visible.
+    const vent=[[.741,.606,.005],[.783,.599,.027],[.81,.558,.034],
+      [.838,.408,.028],[.847,.307,.022],[.835,.292,.014],[.804,.275,.001]]
+    add(black,surface(4,vent.length-1,(u,v,i,j)=>{
+      const [x,y,w]=vent[j]
+      return nose((x+(u*2-1)*w)*side,y,.006+.012*sin(PI*u))
+    }))
+    // Dual light engines under a swept continuous upper DRL.
+    const lamp=(material,start,end,low,high,depth,cols=18)=>{
+      add(material,surface(compact?Math.max(3,Math.round(cols*.64)):cols,3,(u,v)=>{
+        const t=lerp(start,end,u)
+        const edge=.657+.013*t+.12*smoothstep(t,.65,1)
+        const brow=.764+.072*t+.009*sin(PI*t)
+        const y=lerp(edge,brow,lerp(low,high,v))
+        const x=side*(.423+.472*t+.01*v-.005*t*t)
+        return nose(x,y,depth)
+      }))
+    }
+    lamp(black,0,1.005,0,1,.012)
+    lamp(glass,.015,.988,.065,.927,.017)
+    lamp(chrome,.01,1,.875,.955,.022)
+    lamp(front,0,.996,.82,.909,.024)
+    lamp(trim,.04,.875,.10,.18,.022)
+    for(const t of [.20,.522]){
+      lamp(trim,t-.142,t+.142,.19,.78,.024,5)
+      lamp(chrome,t-.125,t+.125,.21,.705,.028,5)
+      lamp(black,t-.103,t+.104,.273,.733,.033,5)
+      const x=side*(.429+t*.467), y=.702+t*.045
+      const [, ,z]=nose(x,y,.035)
+      add(glass,oval(x,y,z,.041,.028,.018))
+      add(front,oval(x,y,z-.015,.017,.007,.004))
+      if(!compact){
+        for(let i=-2;i<=2;i++)
+          lamp(chrome,t+i*.04,t+i*.04+.014,.21,.292,.037,1)
+      }
+    }
+    lamp(chrome,.718,.76,.21,.776,.025,3)
+    lamp(front,.73,.752,.258,.738,.027,3)
+    for(const x of [.329,.63,.861]){
+      const [,y,z]=nose(x,.55,x>.75?.006:.022)
+      add(trim, new THREE.TorusGeometry(.012,.002,4,10).rotateY(x>.75?-side*1.04:0).translate(side*x,y,z))
+    }
+    // Continue the light into the fender with a tapered, flush lens.
+    for(const [m,base,h,d] of [[black,.789,.046,.003],[glass,.793,.036,.005],[front,.826,.006,.007]]){
+      add(m,surface(8,2,(u,v)=>{
+        const y=lerp(base+v*h,.808,u)
+        const x=lerp(.893,profileWidth(frontJoint,.808),u)+.007*sin(u*PI)
+        const z=lerp(nose(.891,y,.016)[2],frontJoint,u)
+        return [side*(x+d),y,z]
+      }))
+    }
+  }
+  add(black,oval(0,.702,-2.442,.09,.09,.035))
+  add(chrome,new THREE.TorusGeometry(.078,.005,6,36).translate(0,.702,-2.47))
+  add(flat(badgeArtwork()),new THREE.CircleGeometry(.076,40).rotateY(PI).translate(0,.702,-2.478))
+  add(trim,surface(30,2,(u,v)=>{
+    const x=1.738*(u-.5)
+    return nose(x,.19+.024*v,.013)
   }))
+}
+
+function frontGlassArtwork(){
+  return texture(512,256,(ctx,w,h)=>{
+    const air=ctx.createLinearGradient(0,0,0,h)
+    air.addColorStop(0,'#0c141c')
+    air.addColorStop(.58,'#273946')
+    air.addColorStop(1,'#111921')
+    ctx.fillStyle=air
+    ctx.fillRect(0,0,w,h)
+    ctx.fillStyle='#111f29'
+    ctx.globalAlpha=.72
+    for(const x of [70,340]){
+      ctx.beginPath()
+      ctx.roundRect(x,108,102,128,26)
+      ctx.fill()
+      ctx.beginPath()
+      ctx.roundRect(x-21,181,144,122,25)
+      ctx.fill()
+    }
+    ctx.fillStyle='#0d151e'
+    ctx.globalAlpha=.86
+    ctx.fillRect(0,221,w,35)
+    ctx.fillStyle='#070b11'
+    ctx.fillRect(0,0,w,10)
+    ctx.beginPath()
+    ctx.roundRect(224,-27,64,78,20)
+    ctx.roundRect(209,37,94,25,8)
+    ctx.fill()
+    ctx.strokeStyle='#090f18'
+    ctx.lineWidth=8
+    ctx.beginPath()
+    ctx.arc(391,232,52,0,Math.PI*2)
+    ctx.stroke()
+  })
 }
 
 function cabin(add, mat, compact) {
@@ -305,66 +585,93 @@ function cabin(add, mat, compact) {
     p[2] += .005
     return p
   }))
-  add(glass, surface(12, 4, (u, v) => {
-    const ratio = 1 - 2 * u
-    const [w, y] = rearGlass(1, v)
-    return [ratio * w, y + .017 * v * (1 - ratio * ratio), -.985 + .654 * v - .325 * (1 - ratio ** 2)]
+  // Three panes set into a continuous seal. The rear quarter light rises
+  // into the D-pillar. Keep B and C tied to the actual door shut lines.
+  const wind = (u, t, lift=0) => {
+    const s = 1 - u * 2
+    const [w, y] = rearGlass(1,t)
+    return [s*w,y+.017*t*(1-s*s),-.985+.654*t-.325*(1-s*s)-lift]
+  }
+  add(black, surface(windowCols, 7, (u,t)=>wind(u,t)))
+  add(mat.windshield, surface(windowCols, 7, (u,v)=>{
+    const t=.027+.92*v
+    const margin=.027+.02*t**9+.014*(1-t)**10
+    return wind(lerp(margin,1-margin,u),t,.005)
   }))
+  const edge=(side,z,t,out=0)=>{
+    const [x,y]=rearGlass(1,t)
+    return [side*(x+out),y,z]
+  }
+  const front=t=>-.911+.642*t+.076*t**10
+  const rear=t=>1.817-.439*t-.215*t**6-.211*(1-t)**6
+  const lineB=t=>-.052+.077*t
+  const lineC=t=>.764-.004*t
+  const lift=z=>.018+.113*smoothstep(z,-.63,1.88)+.092*smoothstep(z,1.22,1.72)
+  const point=(side,which,u,v,out)=>{
+    const interp=t=>lerp(which[0](t),which[1](t),u)
+    const t=lerp(lift(interp(.12)),.945,v)
+    return edge(side,interp(t),t,out)
+  }
+  const run=(n,fn)=>Array.from({length:n+1},(_,i)=>fn(i/n))
   for (const side of [-1, 1]) {
-    add(paint, surface(2, 6, (u, t) => sideWindow(side, side > 0 ? u : 1 - u, t)))
-    add(black, surface(1, 6, (u, v) => {
-      const p = sideWindow(side, lerp(.018, .987, side > 0 ? u : 1 - u), .016 + .934 * v)
-      p[0] += .003 * side
-      return p
-    }))
-    for (const [start, end] of [[.031, .256], [.282, .611], [.652, .98]]) {
-      add(glass, surface(1, 6, (u, v) => {
-        const p = sideWindow(side, lerp(start, end, side > 0 ? u : 1 - u), .027 + .914 * v)
-        p[0] += .006 * side
-        return p
-      }))
+    const count=compact?9:13
+    add(paint,surface(2,count,(u,v)=>sideWindow(side,side>0?u:1-u,v)))
+    add(black,wire(run(10,t=>wind(side===1?0:1,.015+.965*t)),.011))
+    add(paint,wire(run(10,t=>edge(side,-.958+.654*(.026+.944*t),.026+.944*t,.001)),.018))
+    add(black,surface(12,13,(u,v)=>point(side,[front,rear],u,v,.005)))
+    for (const bounds of [
+      [t=>front(t)+.032,t=>lineB(t)-.055],
+      [t=>lineB(t)+.064,t=>lineC(t)-.021],
+      [t=>lineC(t)+.021,t=>rear(t)-.031]
+    ]) {
+      add(glass,surface(6,count,(u,v)=>point(side,bounds,u,.036+.921*v,.009)))
     }
-    for (const t of [.027, .94]) {
-      add(chrome, wire([sideWindow(side, 0, t), sideWindow(side, 1, t)], .011, false))
-    }
-    const pillar = Array.from({ length: 6 }, (_, i) => rearGlass(side === 1 ? .961 : .039, i / 5))
+    const rim=(u,v)=>point(side,[front,rear],u,v,.012)
+    const outline=[...run(12,u=>rim(u,0)),...run(13,v=>rim(1,v)).slice(1),
+      ...run(9,u=>rim(1-u,1)).slice(1)]
+    add(chrome,wire(outline,.008))
+    add(black,wire(run(7,t=>edge(side,lineB(t),.047+.908*t,.012)),.003))
+    const pillar = run(9,t=>rearGlass(side===1?.961:.039,t*.937+.017))
     add(black, wire(pillar, .009))
     add(black, wire(pillar.map(([x, y, z]) => [x + side * .013, y, z - .012]), .015))
-    add(chrome, wire([sideWindow(side, 0, .027), sideWindow(side, .005, .55), sideWindow(side, 0, .94)], .009))
-    add(black, wire([[side * .82, 1, -.76], [side * .99, 1.061, -.721]], .029, false))
-    add(paint, oval(side * 1.015, 1.056, -.723, .129, .067, .082))
-    add(black, oval(side * 1.019, 1.044, -.684, .124, .063, .048))
-    add(glass, oval(side * 1.023, 1.048, -.66, .101, .049, .029))
+    // Teardrop mirror, dark lower shell, integrated indicator and glass.
+    add(black,wire([[side*.831,1.001,-.764],[side*.893,1.014,-.727],[side*.984,1.067,-.716]],.029))
+    add(black, oval(side*1.004,1.059,-.71,.133,.071,.089))
+    add(paint, oval(side*1.004,1.077,-.729,.131,.058,.082))
+    add(glass, oval(side*1.008,1.06,-.655,.113,.053,.04))
+    add(chrome,wire(run(8,t=>[side*(1.015+.121*sin(t*1.5)),1.066+.003*t,-.73-.082*cos(t*1.5)]),.005))
   }
   const roof = (u, v) => {
     const x = 2 * u - 1
     const [px, y, z] = rearGlass(u, 1)
-    const curvature = (.03 + .041 * sin(v * PI)) * (1 - x ** 12)
+    const curvature = (.049 * sin(v * PI)**.74) * (1 - x ** 12)
     const channels = .008 * Math.exp(-((abs(x) - .78) ** 2) * 460)
-    return [px, y + curvature - channels, lerp(z, -.331 - .325 * (1 - x ** 2), v)]
+    return [px, y + curvature - channels * sin(v * PI), lerp(z, -.331 - .325 * (1 - x ** 2), v)]
   }
   add(paint, surface(compact ? 18 : 34, 10, roof))
-  add(glass, surface(16, 6, (u, v) => {
+  add(glass, surface(22, 10, (u, v) => {
     const point = roof(.133 + .734 * u, .378 + .562 * v)
-    point[1] += .006
+    point[1] += .008
     return point
   }))
   for (const v of [.378, .655]) {
     const joint = Array.from({ length: 9 }, (_, i) => {
       const p = roof(.133 + .734 * i / 8, v)
-      p[1] += .007
+      p[1] += .01
       return p
     })
     add(black, wire(joint, .004))
   }
   for (const side of [-1, 1]) {
-    const rail = [[-.37, 1.472], [-.231, 1.524], [.24, 1.557], [.97, 1.555], [1.53, 1.519], [1.66, 1.47]]
-      .map(([z, y]) => [side * .586, y, z])
-    add(black, wire(rail, .023))
-    add(chrome, wire(rail.map(([x, y, z]) => [x, y + .009, z]), .022))
+    const rail=run(12,t=>{
+      const [x,y,z]=roof(.5+side*.435,.078+.886*t)
+      return [x,y-.021+.044*sin(t*PI)**.28,z]
+    })
+    add(black, wire(rail, .021))
+    add(chrome, wire(rail.map(([x, y, z]) => [x, y + .008, z]), .017))
   }
-  add(black, oval(0, 1.527, 1.387, .043, .025, .098))
-  add(black, new THREE.ConeGeometry(.049, .103, 10).scale(.57, 1, 1.31).rotateX(.35).translate(0, 1.57, 1.395))
+  add(black, oval(0, 1.496, 1.387, .043, .025, .098))
+  add(black, new THREE.ConeGeometry(.049, .103, 10).scale(.57, .81, 1.31).rotateX(.35).translate(0, 1.531, 1.395))
   // Spoiler lip, shadow below it, high brake light and rear wiper.
   for (const [material, delta] of [[black, -.021], [paint, .007]]) {
     add(material, surface(compact ? 16 : 26, 3, (u, v) => {
@@ -391,7 +698,7 @@ function cabin(add, mat, compact) {
 }
 
 function hatch(add, mat, compact) {
-  const { black, trim, chrome, lens, led, rear, front } = mat
+  const { black, trim, chrome, lens, led, rear } = mat
   const decal = (map, brightness = 1) => new THREE.MeshBasicMaterial({
     map, alphaTest: .33, color: new THREE.Color().setScalar(brightness), toneMapped: false,
   })
@@ -471,20 +778,34 @@ function hatch(add, mat, compact) {
     // Taper the cluster into the side panel instead of cutting it off at
     // the corner. UVs follow the wrap from the hatch to the rear wheel.
     const wrap = (u, v, height, thickness, outset) => {
-      const y = height + u * .014 + thickness * (v - .5) * (1 - .84 * u)
-      const [x, , z] = tail(.896, y, .02)
-      const width = sectionAt(y)[1]
-      return [side * (lerp(x, width, Math.min(1, u * 3)) + outset), y, lerp(z, 1.805, u)]
+      const y = height + u * .014 + thickness * (v - .5) * (1 - .57 * u)
+      const width=sectionAt(y)[1]
+      // Follow both skins through the tight corner. Put the lens above
+      // the curved return even where the sheet metal pinches inward.
+      const bend=1/3
+      if(u<=bend){
+        const t=u/bend
+        const x=lerp(.894,width,t)
+        const z=tail(x,y)[2]
+        return [side*(x+(.002+outset)*t),y,z+(.024+outset)*(1-t)]
+      }
+      const t=(u-bend)/(1-bend)
+      const z=tail(width,y)[2]
+      const end=1.98-.117*smoothstep(y,.816,.924)
+      const depth=lerp(z,end,t)
+      const profile=profileWidth(rearJoint,y)
+      const k=THREE.MathUtils.clamp((z-depth)/(z-rearJoint),0,1)
+      const x=lerp(width,profile,k)+.004*sin(PI*k)
+      return [side*(x+.004+outset),y,depth]
     }
-    add(black, surface(9, 3, (u, v) => wrap(u, v, .868, .152, .003)))
-    add(lens, surface(9, 3, (u, v) => wrap(u, v, .868, .128, .006)))
-    add(rear, surface(9, 1, (u, v) => wrap(u, v, .906, .021, .009)))
-    add(led, surface(9, 1, (u, v) => wrap(u, v, .907, .007, .011)))
+    add(black, surface(18, 5, (u, v) => wrap(u, v, .868, .152, .003)))
+    add(lens, surface(18, 5, (u, v) => wrap(u, v, .868, .128, .006)))
+    add(rear, surface(18, 1, (u, v) => wrap(u, v, .893, .021, .009)))
+    add(led, surface(18, 1, (u, v) => wrap(u, v, .894, .007, .011)))
     add(black, wire(seam.map(([x, y]) => tail(side * x, y, .004)), .0032))
     add(black, wire([.544, .67, .762, .853].map(x => tail(side * x, .399, .005)), .018))
     add(lens, wire([.549, .67, .762, .85].map(x => tail(side * x, .399, .012)), .014))
     add(mat.reflector, wire([.553, .67, .762, .847].map(x => tail(side * x, .401, .022)), .008))
-    add(front, wire([[side * .379, .797, -2.37], [side * .642, .804, -2.352], [side * .882, .806, -2.281]], .02))
   }
   // Lower valance and continuous brightwork around the two dark apertures.
   add(trim, surface(segments, 5, (u, v) => {
@@ -506,80 +827,6 @@ function hatch(add, mat, compact) {
   }
 }
 
-function rollingGear(group, compact) {
-  // Both axles share a single indexed mesh. Vertex colours keep tread, rim
-  // and spokes on the same rotating part without increasing draw calls.
-  const wheelParts = []
-  function part(geometry, shade) {
-    const color = new THREE.Float32BufferAttribute(new Float32Array(geometry.attributes.position.count * 3), 3)
-    for (let i = 0; i < color.count; i++) {
-      const value = typeof shade === 'number' ? shade : shade(i)
-      color.setXYZ(i, value, value, value)
-    }
-    geometry.setAttribute('color', color)
-    wheelParts.push(geometry)
-  }
-  const steps = compact ? 20 : 32
-  const tyre = [[-.116, .233], [-.112, .317], [-.084, .343], [-.009, .343],
-    [0, .336], [.009, .343], [.084, .343], [.113, .32], [.116, .233]]
-  for (const side of [-1, 1]) {
-    part(surface(steps, tyre.length - 1, (u, v, i, j) => {
-      const [x, r] = tyre[j]
-      const angle = u * 2 * PI * side
-      return [side * (.8 + x), r * cos(angle), r * sin(angle)]
-    }), i => {
-      const row = Math.floor(i / (steps + 1))
-      if (row === 4) return .003
-      return row >= 2 && row <= 6 && i % 2 ? .022 : .014
-    })
-    // The recessed barrel and machined faces are part of the same mesh.
-    // Two offset spokes grow out of each of the five lug positions.
-    const disc = (x, radius, depth, shade, stepsPerTurn = steps) =>
-      part(new THREE.CylinderGeometry(radius, radius, depth, stepsPerTurn)
-        .rotateZ(PI / 2).translate(side * x, 0, 0), shade)
-    disc(.784, .236, .189, .009)
-    disc(.881, .17, .006, .067)
-    part(new THREE.TorusGeometry(.225, .009, 4, steps)
-      .rotateY(PI / 2).translate(side * .908, 0, 0), .49)
-    if (!compact) {
-      part(new THREE.TorusGeometry(.276, .0032, 3, steps)
-        .rotateY(PI / 2).translate(side * .916, 0, 0), .022)
-    }
-    for (let i = 0; i < 5; i++) {
-      const angle = i * 2 * PI / 5
-      for (const branch of [-1, 1]) {
-        part(surface(3, 3, (u, t, j) => {
-          const r = .049 + .18 * t
-          const a = angle + branch * (.127 + .092 * t) + .088 * sin(t * PI)
-          const b = (u - .5) * (.034 + t * .009)
-          const x = .903 + .012 * sin(t * PI) + (j === 1 || j === 2 ? .007 : -.008)
-          return [side * x, r * cos(a) + b * sin(a), r * sin(a) - b * cos(a)]
-        }), n => n % 4 === 1 ? .57 : n % 4 === 2 ? .45 : .075)
-      }
-      if (!compact) {
-        part(new THREE.CircleGeometry(.007, 6).rotateY(side * PI / 2)
-          .translate(side * .921, .045 * cos(angle), .045 * sin(angle)), .022)
-      }
-    }
-    disc(.908, .061, .023, .34, 16)
-    disc(.921, .034, .005, .012, 16)
-    part(new THREE.TorusGeometry(.028, .003, 3, 16)
-      .rotateY(PI / 2).translate(side * .924, 0, 0), .53)
-  }
-  const geometry = mergeGeometries(wheelParts)
-  const material = new THREE.MeshStandardMaterial({
-    vertexColors: true, metalness: .44, roughness: .42, envMapIntensity: .47, side: THREE.DoubleSide,
-  })
-  return wheels.map(z => {
-    const axle = new THREE.Mesh(geometry, material)
-    axle.position.set(0, .343, z)
-    group.add(axle)
-    return axle
-  })
-}
-
-// A close row of trees moves relative to the distant environment map. Both
-// reflections use the existing scenery textures, with no second scene render.
 function reflectRoadside(material, trees, valley, travel, glazing) {
   material.onBeforeCompile = shader => {
     shader.uniforms.treeRow = { value: trees }
@@ -662,6 +909,9 @@ export function createPassat(logoTexture, trees, valley, compact = Math.min(glob
     lens: standard(0x4a0510, .23, .42, .45),
     chrome: standard(0xd0d5da, .22, .87),
     glass: standard(0x101c27, .115, .34, .47),
+    windshield: new THREE.MeshStandardMaterial({
+      map: frontGlassArtwork(), roughness: .145, metalness: .24, envMapIntensity: .29,
+    }),
     backlight: new THREE.MeshStandardMaterial({
       map: glassArtwork(), roughness: .12, metalness: .24, envMapIntensity: .22,
     }),
@@ -685,6 +935,7 @@ export function createPassat(logoTexture, trees, valley, compact = Math.min(glob
   if (trees && valley) {
     reflectRoadside(mat.paint, trees, valley, travel, false)
     reflectRoadside(mat.backlight, trees, valley, travel, true)
+    reflectRoadside(mat.windshield, trees, valley, travel, true)
     reflectRoadside(mat.glass, trees, valley, travel, true)
   }
   function add(material, geometry) {
@@ -702,12 +953,12 @@ export function createPassat(logoTexture, trees, valley, compact = Math.min(glob
       for (let i = 0; i < vertices.count; i++) {
         const z = vertices.getZ(i), y = vertices.getY(i)
         const rear = smoothstep(z, 1.88, 2.24)
-        vertices.setY(i, y + rear * .083 * (1 - smoothstep(y, .23, 1.15)))
+        vertices.setY(i, y - .057*Math.max(0,y-.99) + rear * .083 * (1 - smoothstep(y, .23, 1.15)))
         vertices.setZ(i, z + rear * .082 * (1 - smoothstep(y, .218, .362)))
       }
     }
   }
-  const hubs = rollingGear(group, compact)
+  const hubs = rollingGear(group, compact, wheels)
   for (const [material, geometries] of batches) {
     const mesh = new THREE.Mesh(geometries.length === 1 ? geometries[0] : mergeGeometries(geometries), material)
     mesh.name = Object.keys(mat).find(key => mat[key] === material) || 'decal'
