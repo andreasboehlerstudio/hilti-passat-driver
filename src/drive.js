@@ -352,7 +352,15 @@ export async function createDrive(canvas,mode='auto') {
     sun.color.copy(region.light)
     const sky=weather(run,camera,climate,shot,canvas.height,frame.distance)
     const overcast=sky.cloud
-    road(frame,run)
+    const radar=shot?null:run.radar, last=radar?.last
+    // A single short exposure followed by a softer retinal afterglow.
+    // Hold the peak through a possible slow frame on mobile.
+    const age=last?run.tick-last.tick:99
+    const flash=reduceFlash.matches?0:1-T.MathUtils.smoothstep(age,4,18)
+    const station=last && run.distance-last.at<=32 ? last.at : radar?.next
+    const z=station==null?Infinity:station+18-run.distance
+    road(frame,run,flash,z)
+    player.userData.passat.radarLight.value=flash
     reflectTraffic(frame.distance)
     cars(frame,run)
     player.position.x=run.x
@@ -397,13 +405,10 @@ export async function createDrive(canvas,mode='auto') {
     }
     // The lens sits down the road from the measurement line. Keep the
     // same physical pole in place until the chase camera has passed it.
-    const radar=shot?null:run.radar, last=radar?.last
-    const station=last && run.distance-last.at<=32 ? last.at : radar?.next
-    const flash=last&&!reduceFlash.matches ? Math.max(0,1-(run.tick-last.tick)/15) : 0
-    speedCamera(frame,station==null?Infinity:station+18-run.distance,flash)
+    const emitter=speedCamera(frame,z,flash)
     scenery(frame,camera)
     props(frame,run)
-    lens(scene,camera,frame,shot ? 0 : run.speed,player,(1-overcast)*daylight)
+    lens(scene,camera,frame,shot ? 0 : run.speed,player,(1-overcast)*daylight,emitter,flash)
     return sky
   }
   draw.setStage=start=>{stageStart=start}

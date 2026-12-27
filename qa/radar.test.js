@@ -11,6 +11,26 @@ function approach(metres=1,speed=300,lane=0){
   return run
 }
 
+test('new runs start clear of cameras with a repeatable, variable first surprise',()=>{
+  const locations=new Set()
+  for(const seed of [0,1,123,520,521,7111,0xffffffff]){
+    const s=createRun(seed)
+    const station=s.radar.next
+    assert.ok(station>=1460 && station<=1980)
+    assert.equal(station,createRun(seed).radar.next)
+    locations.add(station)
+    const early=createRun(seed,'early')
+    assert.equal(early.radar.next,210)
+    assert.equal(s.rng,early.rng)
+    assert.deepEqual(s.cars,early.cars)
+    while(!s.crashed)step(s,0)
+    assert.equal(s.radar.photos,0)
+    assert.equal(s.radar.last,null)
+    assert.equal(s.score,3962n)
+  }
+  assert.ok(locations.size>=4)
+})
+
 test('a photo pays once, independently of the overtaking combo and traffic RNG',()=>{
   for(const combo of [1,8])for(const mask of [0,FLASH]){
     const s=approach()

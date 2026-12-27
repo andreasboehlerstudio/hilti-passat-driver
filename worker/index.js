@@ -11,7 +11,8 @@ const formats = {
   HPD2: { sim: hpd2, radix: 64 },
   HPD3: { sim: hpd3, radix: 64 },
   HPD4: { sim: current, radix: 64, radar: false },
-  HPD5: { sim: current, radix: 64, radar: true },
+  HPD5: { sim: current, radix: 64, radar: 'early' },
+  HPD6: { sim: current, radix: 64, radar: true },
 }
 
 const SITE = 'https://andreasboehlerstudio.github.io'
@@ -49,7 +50,7 @@ async function readBody(request) {
 
 function parseReplay(replay) {
   if (typeof replay !== 'string' || replay.length > 65536) throw new Invalid()
-  const parts = /^(HPD[1-5])\.(\d{1,10})\.(\d{1,7})\.(\d{1,20})\.([\w-]*)$/.exec(replay)
+  const parts = /^(HPD[1-6])\.(\d{1,10})\.(\d{1,7})\.(\d{1,20})\.([\w-]*)$/.exec(replay)
   if (!parts) throw new Invalid()
   const [, version, seed, count, claim, payload] = parts
   const ticks = Number(count)

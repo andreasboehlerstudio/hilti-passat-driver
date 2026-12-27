@@ -102,6 +102,7 @@ export function makeLens(renderer,profile){
     bank:{value:0},
     daylight:{value:1},
     radius:{value:.01},
+    meter:{value:new T.Vector3()},
     film:{value:new T.Vector4()},
     centre:{value:new T.Vector2()},
     focus:{value:new T.Vector4()},
@@ -142,6 +143,7 @@ export function makeLens(renderer,profile){
       uniform int taps;
       uniform vec2 centre,resolution;
       uniform vec4 focus,film;
+      uniform vec3 meter;
       ${filmGLSL}
       void main(){
         vec4 pixel=texture2D(frame,st);
@@ -198,13 +200,25 @@ export function makeLens(renderer,profile){
         vec2 edge=st-.5;
         float vignette=smoothstep(.055,.54,dot(edge,edge));
         col*=1.-(.31-.06*film.w)*vignette;
+        // Project the station's lens instead of pinning a flash to the HUD.
+        // One pulse over the whole scene, with a much hotter lamp core.
+        if(meter.z>.001){
+          vec2 offset=(st-meter.xy)*vec2(aspect,1.);
+          float d=length(offset);
+          float spill=.17+.49*exp(-5.3*d);
+          float filament=exp(-106.*abs(offset.y)-8.8*abs(offset.x));
+          float halo=1.62*exp(-d*23.)+.69*filament;
+          float core=1.-smoothstep(.004,.016,d);
+          col*=1.-meter.z*vec3(.02,.23,.26);
+          col+=meter.z*(vec3(1.,.026,.009)*spill+vec3(1.,.072,.022)*halo+vec3(1.,.85,.56)*core);
+        }
         gl_FragColor=vec4(col,1.);
         #include <colorspace_fragment>
       }
     `,
   })
   stage.add(new T.Mesh(new T.PlaneGeometry(2,2),lens))
-  function render(scene,view,alignment,speed,player,sunStrength){
+  function render(scene,view,alignment,speed,player,sunStrength,emitter=null,pulse=0){
     const weather=scene.userData.weather
     const cover=Math.max(weather?.rain??0,weather?.snow??0)
     uniforms.daylight.value=T.MathUtils.clamp(sunStrength ?? (1-cover),0,1)
@@ -253,6 +267,11 @@ export function makeLens(renderer,profile){
     }
     renderer.setRenderTarget(target)
     renderer.render(scene,view)
+    const meter=uniforms.meter.value
+    if(emitter){
+      point.setFromMatrixPosition(emitter.matrixWorld).project(view)
+      meter.set(.5+.5*point.x,.5+.5*point.y,pulse)
+    }else meter.z=0
     renderer.setRenderTarget(null)
     renderer.render(stage,camera)
   }

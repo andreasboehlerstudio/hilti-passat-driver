@@ -74,6 +74,8 @@ try{
         await page.evaluate(()=>window.finishTestRun())
         await el('stats').waitFor()
         assert.equal(await el('result').innerText(),'3.962')
+        assert.ok(await el('radarSlip').isHidden())
+        assert.ok(await el('email').isVisible())
       }
       await page.goto(origin)
       await tap('ranking')
@@ -120,8 +122,19 @@ try{
       await page.locator('.own-score .driver',{hasText:'Timo 77'}).waitFor()
       assert.equal(sends,3)
       assert.equal(db.prepare('SELECT count(*) AS n FROM scores').get().n,2)
+      await tap('dismiss')
+      await finish()
+      await el('nickname').fill('')
+      assert.equal(await page.locator('#send span').innerText(),'Als Gast')
+      assert.equal(await el('email').inputValue(),'')
+      await tap('send')
+      await el('openBoard').waitFor()
+      const guest=await page.evaluate(()=>localStorage.getItem('hpd.guest'))
+      assert.match(guest,/^Gast-[0-9A-F]{8}$/)
+      assert.equal(db.prepare('SELECT score FROM scores WHERE name=?').get(guest).score,'3962')
+      assert.equal(sends,4)
       assert.deepEqual(errors,[])
-      console.log(engine.name(),'Name before drive, delayed submission, reload, duplicate and direct result entry OK')
+      console.log(engine.name(),'Delayed camera, named runs, reload, duplicate and guest entry OK')
     }finally{db.close();await browser.close()}
   }
 }finally{await dev.close()}

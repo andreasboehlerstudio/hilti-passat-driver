@@ -932,18 +932,19 @@ function hatch(add, mat, compact) {
   }
 }
 
-function reflectRoadside(material, trees, valley, travel, glazing) {
+function reflectRoadside(material, trees, valley, travel, glazing, radarLight) {
   material.onBeforeCompile = shader => {
     shader.uniforms.treeRow = { value: trees }
     shader.uniforms.horizon = { value: valley }
     shader.uniforms.travel = travel
+    shader.uniforms.radarLight = radarLight
     shader.uniforms.glazing = { value: glazing }
     shader.vertexShader = 'varying vec3 carPoint;\n' + shader.vertexShader.replace(
       '#include <begin_vertex>', '#include <begin_vertex>\ncarPoint = position;')
     shader.fragmentShader = `
       varying vec3 carPoint;
       uniform sampler2D treeRow, horizon;
-      uniform float travel;
+      uniform float travel, radarLight;
       uniform bool glazing;
     ` + shader.fragmentShader.replace('#include <opaque_fragment>', `
       float roof = smoothstep(1.40, 1.47, carPoint.y);
@@ -997,6 +998,13 @@ function reflectRoadside(material, trees, valley, travel, glazing) {
           float glint = 1. - smoothstep(.0, 1.65, dot(offset, offset));
           outgoingLight += vec3(.44,.27,.12) * sunlight * sunward * glint * (1. - leaves);
         }
+      }
+      // The median lamp catches the left shoulder, glass and roof edge.
+      if (radarLight > 0.) {
+        float left = 1. - smoothstep(-1., .42, carPoint.x);
+        float contour = .18 + .82 * pow(1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.),2.);
+        float exposed = (.22+.78*left) * smoothstep(.16,1.31,carPoint.y);
+        outgoingLight += vec3(.84,.018,.005) * radarLight * contour * exposed;
       }
       #include <opaque_fragment>
       // In the driving scene this is a material tag in the lens buffer,
@@ -1199,12 +1207,13 @@ export function createPassat(logoTexture, trees, valley, compact = Math.min(glob
   mat.paint.vertexColors=true
   const batches = new Map()
   const travel = { value: 0 }
+  const radarLight = { value: 0 }
   if (trees && valley) {
-    reflectRoadside(mat.paint, trees, valley, travel, false)
-    reflectRoadside(mat.backlight, trees, valley, travel, true)
-    reflectRoadside(mat.windshield, trees, valley, travel, true)
-    reflectRoadside(mat.glass, trees, valley, travel, true)
-    reflectRoadside(mat.doorGlass, trees, valley, travel, true)
+    reflectRoadside(mat.paint, trees, valley, travel, false, radarLight)
+    reflectRoadside(mat.backlight, trees, valley, travel, true, radarLight)
+    reflectRoadside(mat.windshield, trees, valley, travel, true, radarLight)
+    reflectRoadside(mat.glass, trees, valley, travel, true, radarLight)
+    reflectRoadside(mat.doorGlass, trees, valley, travel, true, radarLight)
   }
   function add(material, geometry) {
     if (!batches.has(material)) batches.set(material, [])
@@ -1242,7 +1251,7 @@ export function createPassat(logoTexture, trees, valley, compact = Math.min(glob
     mesh.receiveShadow = !material.isMeshBasicMaterial
     group.add(mesh)
   }
-  group.userData.passat = { imported:!!panels, mat, hubs, travel, indicator: group.getObjectByName('indicator') }
+  group.userData.passat = { imported:!!panels, mat, hubs, travel, radarLight, indicator: group.getObjectByName('indicator') }
   updatePassat(group, false, 0, 0)
   return group
 }

@@ -76,7 +76,7 @@ test('invalid input, tampering and rate limits cannot alter the board', async t 
   for (const replay of [short + 'gA', short.replace('3962', '9999'), 'HPD1.1.1.0.']) {
     await post({ name: 'Andy', replay }, 400)
   }
-  for (const prefix of ['HPD0', 'HPD6', 'HPD04', 'HPD', 'HPD41', 'hpd4', 'HPD4 ', '']) {
+  for (const prefix of ['HPD0', 'HPD7', 'HPD04', 'HPD', 'HPD41', 'hpd4', 'HPD4 ', '']) {
     await post({ name: 'Andy', replay: prefix + short.slice(4) }, 400)
   }
   await post({ name: 'Andy', replay: 'x'.repeat(68000) }, 413)
@@ -130,13 +130,14 @@ test('replays restore paired cars and only publish a complete personal best', as
   assert.equal(db.prepare('SELECT count(*) AS n FROM replay_checks').get().n, 0)
 })
 
-test('HPD2 through HPD5 resume the same six-bit inputs under their own rules alongside HPD1', async t => {
+test('HPD2 through HPD6 resume the same six-bit inputs under their own rules alongside HPD1', async t => {
   const { post, get, db } = fixture(t)
   await post({ name: 'Old', replay: short })
-  // Fixed recordings from before the speed-camera update.
+  // Recordings made with earlier traffic and speed-camera rules.
   const hpd2 = 'HPD2.123.498.2370.IECCJUCQV0DBVECgEUA'
   const hpd3 = 'HPD3.123.2720.53887.IECCJUCQV0DBVECgEUA'
   const hpd4 = 'HPD4.123.2488.44197.IECCJUCQV0DBVECgEUA'
+  const hpd5 = 'HPD5.123.2488.50317.IECCJUCQV0DBVECgEUA'
   const inputs = [[0, BLINK], [1, 0], [75, RIGHT], [76, 0], [250, FLASH], [251, 0],
     [420, LEFT], [421, 0], [455, BLINK], [456, 0]]
   const run = createRun(123)
@@ -147,7 +148,7 @@ test('HPD2 through HPD5 resume the same six-bit inputs under their own rules alo
   }
   assert.ok(run.crashed && run.tick > 480)
   const current = buildReplay(123, inputs, run)
-  assert.equal(current.split('.')[0], 'HPD5')
+  assert.equal(current, 'HPD6.123.2488.50607.IECCJUCQV0DBVECgEUA')
   assert.equal(current.split('.')[4], hpd4.split('.')[4])
   assert.equal(current.split('.')[4], hpd2.split('.')[4])
   assert.equal(current.split('.')[4], hpd3.split('.')[4])
@@ -159,13 +160,15 @@ test('HPD2 through HPD5 resume the same six-bit inputs under their own rules alo
   assert.equal((await get()).length, 1)
   for (const [name, replay, other] of [
     ['Previous', hpd2, 'HPD3'], ['Original', hpd3, 'HPD4'],
-    ['PreRadar', hpd4, 'HPD5'], ['Current', current, 'HPD4'],
+    ['PreRadar', hpd4, 'HPD5'], ['Early', hpd5, 'HPD6'], ['Current', current, 'HPD5'],
   ]) {
     const data = { name, replay }
     let result = await post(data)
     assert.ok(result.cursor)
     const saved = db.prepare('SELECT progress FROM replay_checks WHERE cursor = ?').get(result.cursor)
     const checkpoint = JSON.parse(saved.progress).run
+    if (replay === hpd5) assert.equal(checkpoint.radar.last.at, 210)
+    if (replay === current) assert.equal(checkpoint.radar.next, 1583)
     if (replay === hpd4) {
       // Checkpoints saved by the old worker have no radar state at all.
       db.prepare("UPDATE replay_checks SET progress=json_remove(progress,'$.run.radar') WHERE cursor=?").run(result.cursor)
@@ -185,60 +188,68 @@ test('HPD2 through HPD5 resume the same six-bit inputs under their own rules alo
     { name: 'Original', score: '53887', distance: 3711, speed: 385, ticks: 2720 })
   assert.deepEqual(board.find(entry => entry.name === 'PreRadar'),
     { name: 'PreRadar', score: '44197', distance: 3342, speed: 393, ticks: 2488 })
+  assert.deepEqual(board.find(entry => entry.name === 'Early'),
+    { name: 'Early', score: '50317', distance: 3342, speed: 393, ticks: 2488 })
   assert.deepEqual(board.find(entry => entry.name === 'Current'),
     { name: 'Current', score: String(run.score), distance: Math.round(run.distance), speed: Math.round(run.bestSpeed), ticks: run.tick })
   assert.equal(db.prepare('SELECT count(*) AS n FROM replay_checks').get().n, 0)
 })
 
-test('only HPD5 credits speed-camera points and a timely flash doubles the bonus', async t => {
+test('only HPD5 credits the early camera and a timely flash doubles its bonus', async t => {
   const { post, get } = fixture(t)
-  // Both drives pass the camera at 218 km/h. A flash on tick 170 also
+  // Both HPD5 drives pass the camera at 218 km/h. A flash on tick 170 also
   // clears traffic, so compare each drive with its own HPD4 recording.
   for (const [name, replay] of [
-    ['Old', 'HPD4.123.300.3962.'], ['New', 'HPD5.123.300.6142.'],
-    ['OldFlash', 'HPD4.123.855.20703.kFVA'], ['NewFlash', 'HPD5.123.855.25063.kFVA'],
+    ['Old', 'HPD4.123.300.3962.'], ['Early', 'HPD5.123.300.6142.'], ['New', 'HPD6.123.300.3962.'],
+    ['OldFlash', 'HPD4.123.855.20703.kFVA'], ['EarlyFlash', 'HPD5.123.855.25063.kFVA'],
+    ['NewFlash', 'HPD6.123.855.20703.kFVA'],
   ]) {
     const { cursor } = await post({ name, replay })
     if (cursor) await post({ name, replay, cursor })
   }
   const scores = Object.fromEntries((await get()).map(row => [row.name, Number(row.score)]))
-  assert.equal(scores.New - scores.Old, 218 * 10)
-  assert.equal(scores.NewFlash - scores.OldFlash, 218 * 20)
+  assert.equal(scores.Early - scores.Old, 218 * 10)
+  assert.equal(scores.EarlyFlash - scores.OldFlash, 218 * 20)
+  assert.equal(scores.New, scores.Old)
+  assert.equal(scores.NewFlash, scores.OldFlash)
+  await post({ name: 'Wrong', replay: 'HPD6.123.300.6142.' }, 400)
   await post({ name: 'Wrong', replay: 'HPD4.123.300.6142.' }, 400)
   await post({ name: 'Wrong', replay: 'HPD5.123.300.3962.' }, 400)
 })
 
-test('HPD5 reproduces a long client drive including late traffic on the worker', async t => {
-  const { post, get } = fixture(t)
-  const seed = 123
-  const run = createRun(seed), inputs = []
-  const active = 200 * HZ
-  let prior = 0
-  while (!run.crashed && run.tick < active + 5000) {
-    // Drive past three minutes, then release all controls until impact.
-    let mask = 0
-    if (run.tick < active) {
-      mask = run.blocked || run.speed > 385 ? BRAKE : GAS
-      if (run.flashReady) mask |= FLASH
+for (const [prefix, radar] of [['HPD5', 'early'], ['HPD6', true]]) {
+  test(prefix + ' reproduces a long client drive including late traffic on the worker', async t => {
+    const { post, get } = fixture(t)
+    const seed = 123
+    const run = createRun(seed, radar), inputs = []
+    const active = 200 * HZ
+    let prior = 0
+    while (!run.crashed && run.tick < active + 5000) {
+      // Drive past three minutes, then release all controls until impact.
+      let mask = 0
+      if (run.tick < active) {
+        mask = run.blocked || run.speed > 385 ? BRAKE : GAS
+        if (run.flashReady) mask |= FLASH
+      }
+      if (mask !== prior) inputs.push([run.tick, mask])
+      prior = mask
+      step(run, mask)
     }
-    if (mask !== prior) inputs.push([run.tick, mask])
-    prior = mask
-    step(run, mask)
-  }
-  assert.ok(run.crashed && run.tick > active)
-  assert.ok(run.radar.photos > 1 && run.radar.replies > 0)
-  assert.equal(run.score - BigInt(run.radar.points), 3370394n) // HPD4 with identical inputs.
-  const replay = buildReplay(seed, inputs, run)
-  assert.ok(replay.startsWith('HPD5.'))
-  const name = 'Langstrecke'
-  let result = await post({ name, replay })
-  assert.ok(result.cursor)
-  for (let i = 0; result.cursor && i < 50; i++) result = await post({ name, replay, cursor: result.cursor })
-  assert.deepEqual(result, { rank: 1, improved: true })
-  assert.deepEqual(await get(), [{
-    name, score: String(run.score), distance: Math.round(run.distance), speed: Math.round(run.bestSpeed), ticks: run.tick,
-  }])
-})
+    assert.ok(run.crashed && run.tick > active)
+    assert.ok(run.radar.photos > 1 && run.radar.replies > 0)
+    assert.equal(run.score - BigInt(run.radar.points), 3370394n) // HPD4 with identical inputs.
+    const replay = buildReplay(seed, inputs, run).replace(/^HPD6/, prefix)
+    assert.ok(replay.startsWith(prefix + '.'))
+    const name = 'Langstrecke'
+    let result = await post({ name, replay })
+    assert.ok(result.cursor)
+    for (let i = 0; result.cursor && i < 50; i++) result = await post({ name, replay, cursor: result.cursor })
+    assert.deepEqual(result, { rank: 1, improved: true })
+    assert.deepEqual(await get(), [{
+      name, score: String(run.score), distance: Math.round(run.distance), speed: Math.round(run.bestSpeed), ticks: run.tick,
+    }])
+  })
+}
 
 test('abandoned replays expire and a full board rejects lower scores', async t => {
   const { post, get, db } = fixture(t)

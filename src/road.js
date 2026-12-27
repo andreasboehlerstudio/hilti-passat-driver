@@ -41,7 +41,7 @@ function roadSurface(gravel,headlamps) {
   return new T.ShaderMaterial({
     uniforms: {
       tide:{value:0},coastShift:{value:0},coast:{value:new T.Color()},sunAngle:{value:0},hot:{value:0},dusk:{value:0},lightLevel:{value:1},shade:{value:1},pasture:{value:0},haze:{value:new T.Color()},
-      headlamps:{value:headlamps},
+      headlamps:{value:headlamps},radar:{value:new T.Vector2()},
       wet:{value:0},cloud:{value:0},snow:{value:0},rear:{value:Array.from({length:4},()=>new T.Vector2())},
       aggregate:{value:gravel}, bridge:{value:0}, gantry:{value:0}, grain: {value:grainMap()}, travel: {value:0}, playerX: {value:0}, flash: {value:0},
     },
@@ -62,6 +62,7 @@ function roadSurface(gravel,headlamps) {
       uniform vec3 coast,haze;
       uniform vec2 rear[4];
       uniform vec3 headlamps[3];
+      uniform vec2 radar;
       uniform float travel, playerX, flash;
       varying vec2 road;
       float noiseAt(vec2 p) { return texture2D(grain, p).r - .5; }
@@ -203,6 +204,14 @@ function roadSurface(gravel,headlamps) {
         float median=1.-smoothstep(-2.74,-2.16,laneX);
         base *= (1.-.39*footing*(.56+.44*railRoot))*(1.-.16*median);
         base *= 1.-light*(1.-cloud*.7)*(.28*rail+.23*post*(1.-rail));
+        // Grazing flash from the median, stretched on wet asphalt.
+        if(radar.x>0. && asphalt>0. && z<26.){
+          float dz=radar.y-z;
+          float lateral=x-mix(-3.25,playerX,clamp(dz/max(6.,radar.y+7.),0.,1.));
+          float pool=exp(-.029*dz*dz-.23*lateral*lateral);
+          float streak=exp(-.009*dz*dz-1.6*lateral*lateral)*smoothstep(-2.,2.,dz);
+          base+=vec3(1.,.092,.036)*radar.x*(.36*pool+.62*wet*streak)*(.83+grit*.31+.43*rock);
+        }
         float beam = exp(-pow(abs((x-playerX)/(.65+.16*max(z,0.))),2.));
         base += vec3(.42,.52,.62)*flash*beam*smoothstep(2.,6.,z)*(1.-smoothstep(8.,60.,z));
         base*=mix(vec3(1.),vec3(.63,.72,.93),dusk)*(.77+.23*lightLevel);
@@ -413,7 +422,8 @@ export function buildRoad(scene,gravel,wood,headlamps=Array.from({length:3},()=>
   const linked=[posts,...markers]
   const obj=new T.Object3D()
   const centres=[],levels=[],coasts=[]
-  return (frame,run)=>{
+  return (frame,run,flash=0,stationZ=0)=>{
+    surface.uniforms.radar.value.set(flash,flash?stationZ:0)
     const {wet,cloud,snow}=scene.userData.weather
     const u=surface.uniforms
     const area=scene.userData.region

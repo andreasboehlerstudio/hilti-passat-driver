@@ -34,11 +34,14 @@ function addCar(s, lane, z, speed, kind = 'car') {
   return car
 }
 
+// Give the driver a quiet start. The replay seed places the first camera
+// independently of the map and traffic stream. HPD5 keeps its original post.
 export function createRun(seed, radar = true) {
+  const firstCamera = radar === 'early' ? 210 : 1460 + (seed >>> 0) % 521
   const s = {
     rng: seed >>> 0, tick: 0, speed: 204, bestSpeed: 204,
     lane: 0, x: 0, steerFrom: 0, steerStart: 0, steerTicks: 1,
-    radar: radar ? { next: 210, photos: 0, replies: 0, points: 0, armed: false, last: null, best: null } : null,
+    radar: radar ? { next: firstCamera, photos: 0, replies: 0, points: 0, armed: false, last: null, best: null } : null,
     distance: 0, score: 0n, fraction: 0, combo: 1, offTicks: 0,
     overtakeCount: 0, crashed: false, onLeft: true, slow: false, slowTicks: 0,
     flash: 0, flashTarget: null, flashReady: false, lastGain: 0, gainTick: -600,

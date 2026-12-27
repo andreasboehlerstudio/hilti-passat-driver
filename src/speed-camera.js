@@ -110,5 +110,6 @@ export function createSpeedCamera(scene){
     const power=T.MathUtils.clamp(flash,0,1)
     strength.value=power*power*(3-2*power)
     glow.visible=z<94
+    return power>0 ? glow : null
   }
 }
