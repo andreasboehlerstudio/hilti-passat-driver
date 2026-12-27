@@ -13,6 +13,8 @@
 <body data-screen="intro">
   <svg aria-hidden="true" class="icons" xmlns="http://www.w3.org/2000/svg">
     <symbol id="go" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+    <symbol id="shareIcon" viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 10.5 6.8-4m-6.8 7 6.8 4"/></symbol>
+    <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></symbol>
     <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></symbol>
     <symbol id="refresh" viewBox="0 0 24 24"><path d="M20 5v6h-6M4 19v-6h6M4.6 8a8 8 0 0 1 14.8 1.4L20 11M4 13l.6 1.6A8 8 0 0 0 19.4 16"/></symbol>
     <symbol id="cup" viewBox="0 0 24 24"><path d="M6 3h12v5c0 5-2 8-6 8S6 13 6 8zM6 5H2c0 5 1 7 5 7m11-7h4c0 5-1 7-5 7m-5 4v5m-5 0h10"/></symbol>
@@ -60,7 +62,7 @@
         <span id="menuDestination">Basel</span>
         <strong>Karte wählen</strong><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
       </button>
-      <span id="record">Endlosfahrt</span>
+      <button id="record" disabled aria-haspopup="dialog"><span>Endlosfahrt</span><svg aria-hidden="true"><use href="#shareIcon"/></svg></button>
     </footer>
   </main>
 
@@ -90,6 +92,7 @@
     <section class="panel" role="dialog" aria-modal="true" aria-labelledby="heading">
       <button id="dismiss" class="icon" aria-label="Schließen"><svg><use href="#close"/></svg></button>
       <h2 id="heading"></h2>
+      <button id="shareRun" aria-label="Ergebnis als Bild teilen" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#shareIcon"/></svg>Teilen</button>
       <div id="maps" hidden>
         <p id="mapHint"></p>
         <div class="citySearch">
@@ -250,6 +253,25 @@
       <button id="home">Hauptmenü</button>
     </section>
   </div>
+  <dialog id="shareDialog" aria-labelledby="shareTitle" aria-describedby="shareHint">
+    <div class="share-heading">
+      <h2 id="shareTitle">Highscore teilen</h2>
+      <button id="closeShare" class="icon" aria-label="Schließen" autofocus><svg aria-hidden="true"><use href="#close"/></svg></button>
+    </div>
+    <div class="share-preview">
+      <img id="shareImage" alt="" hidden>
+      <span id="shareProgress" role="status">Bild wird erstellt …</span>
+    </div>
+    <div class="formats" role="group" aria-label="Bildformat">
+      <button id="formatStory" aria-pressed="true">Story <span>9:16</span></button>
+      <button id="formatPost" aria-pressed="false">Beitrag <span>4:5</span></button>
+    </div>
+    <p id="shareHint" role="status"></p>
+    <div class="share-actions">
+      <button id="shareFile" hidden><svg aria-hidden="true"><use href="#shareIcon"/></svg>Teilen</button>
+      <a id="saveFile" download hidden><svg aria-hidden="true"><use href="#download"/></svg>Bild speichern</a>
+    </div>
+  </dialog>
   <script type="module" src="/src/main.js"></script>
 </body>
 </html>

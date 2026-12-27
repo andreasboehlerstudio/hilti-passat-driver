@@ -1,5 +1,6 @@
 import { createRun, step, LEFT, RIGHT, GAS, BRAKE, FLASH, BLINK, HZ } from './sim.js'
 import { rankAt, ranks } from './ranks.js'
+import { shareCard, scoreCard, savedCard } from './share.js'
 import { DriverVoice } from './voice.js'
 import comments from '../scripts/lines.json'
 import { DriveAudio } from './audio.js'
@@ -25,6 +26,7 @@ const indicatorInfo=el('indicatorInfo')
 let mapView='city'
 let quality='auto', weather='auto', stage=stagesForMenu[0]
 let screen='intro', sound=true, best=0n, run, seed, inputs, pulse=0, lastMask=0
+let bestCard, lastCard
 let draw, loading, lastTime, remainder=0
 let pendingFrame=0
 try{
@@ -36,6 +38,7 @@ try{
   const saved=localStorage.getItem('hpd.graphics')
   if(['auto','ultra','eco'].includes(saved))quality=saved
   best=BigInt(localStorage.getItem('hpd.best')||'0')
+  bestCard=savedCard(localStorage.getItem('hpd.bestCard'),best)
   sound=localStorage.getItem('hpd.sound')!=='off'
   quips=localStorage.getItem('hpd.voice')!=='off'
 }catch { /* Private sessions can play without a saved record. */ }
@@ -60,7 +63,18 @@ function show(name){
   if(name!=='play')audio.silence()
   if(name!=='play'&&name!=='end')voice.pause()
   el('voiceStatus').classList.remove('visible')
-  if(name==='menu')el('record').textContent=best?'Rekord '+points.format(best):'Endlosfahrt'
+  if(name==='menu'){
+    const record=el('record')
+    const label=record.querySelector('span')
+    label.textContent=best?'Rekord ':'Endlosfahrt'
+    if(best){
+      const value=document.createElement('strong')
+      value.textContent=points.format(best)
+      label.append(value)
+    }
+    record.disabled=!bestCard
+    if(bestCard)record.setAttribute('aria-label','Rekord '+points.format(best)+' als Bild teilen')
+  }
   const panel=!!labels[name]
   el('overlay').hidden=!panel
   if(!panel)return
@@ -81,7 +95,7 @@ function stopShowcase(){
   document.body.classList.remove('cinema')
 }
 function queueShowcase(){
-  if(still.matches||quality==='eco'||navigator.connection?.saveData||document.hidden)return
+  if(el('shareDialog').open||still.matches||quality==='eco'||navigator.connection?.saveData||document.hidden)return
   showcaseTimer=setTimeout(()=>{
     if(screen!=='menu'||!draw||document.hidden)return
     const index=sceneNumber++
@@ -443,6 +457,11 @@ function finish(){
     best=run.score
     saveLocal('best',String(best))
   }
+  lastCard=scoreCard(run)
+  if(record||(!bestCard && best>0n && run.score===best)){
+    bestCard=lastCard
+    saveLocal('bestCard',JSON.stringify(bestCard))
+  }
   const result=rankAt(run.tick)
   showRank(result)
   el('scoreLabel').textContent=record?'Neuer Rekord':'Punkte'
@@ -474,6 +493,16 @@ function finish(){
     el('hearAgain').hidden=!sound
   },300)
 }
+
+el('shareRun').onclick=()=>shareCard(lastCard,lastCard===bestCard)
+el('record').onclick=()=>{
+  if(!bestCard)return
+  stopShowcase()
+  shareCard(bestCard,true)
+}
+el('shareDialog').addEventListener('close',()=>{
+  if(screen==='menu')queueShowcase()
+})
 
 let replay, submission=0
 try{el('nickname').value=localStorage.getItem('hpd.name')||''}catch{}
@@ -691,6 +720,7 @@ function press(id,bit){
   else pulse|=bit
 }
 window.addEventListener('keydown',event=>{
+  if(el('shareDialog').open)return
   if(event.altKey||event.metaKey||event.ctrlKey||event.target instanceof HTMLInputElement)return
   if(screen==='intro')return skip()
   if(event.code==='Escape'||event.code==='KeyP'){
