@@ -1,4 +1,5 @@
 import * as current from '../src/sim.js'
+import * as hpd2 from './hpd2-sim.js'
 import * as legacy from './legacy-sim.js'
 
 const { HZ } = current
@@ -6,7 +7,8 @@ const { HZ } = current
 // therefore keeps its original rules and input width across deployments.
 const formats = {
   HPD1: { sim: legacy, radix: 32 },
-  HPD2: { sim: current, radix: 64 },
+  HPD2: { sim: hpd2, radix: 64 },
+  HPD3: { sim: current, radix: 64 },
 }
 
 const SITE = 'https://andreasboehlerstudio.github.io'
@@ -44,7 +46,7 @@ async function readBody(request) {
 
 function parseReplay(replay) {
   if (typeof replay !== 'string' || replay.length > 65536) throw new Invalid()
-  const parts = /^(HPD[12])\.(\d{1,10})\.(\d{1,7})\.(\d{1,20})\.([\w-]*)$/.exec(replay)
+  const parts = /^(HPD[123])\.(\d{1,10})\.(\d{1,7})\.(\d{1,20})\.([\w-]*)$/.exec(replay)
   if (!parts) throw new Invalid()
   const [, version, seed, count, claim, payload] = parts
   const ticks = Number(count)

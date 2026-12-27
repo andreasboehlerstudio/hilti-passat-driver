@@ -1,9 +1,10 @@
 import {createHorizonBatch} from './traffic-batch.js'
+import {tractor} from './tractor.js'
 import {semi,trailerFar} from './traffic-truck.js'
 import { compactCar, compactMid } from './traffic-compact.js'
 import { outdoorCar, outdoorMid } from './traffic-outdoors.js'
 import {vanGraphics} from './traffic-vans.js'
-import { compactStyles, outdoorStyles, freightStyles, vanStyles } from './vehicle-catalog.js'
+import { tractorFor, compactStyles, outdoorStyles, freightStyles, vanStyles } from './vehicle-catalog.js'
 import { roadCar } from './traffic-cars.js'
 import { tallCar } from './traffic-utility.js'
 import * as THREE from 'three';
@@ -14,18 +15,18 @@ const shapes = new Map();
 const carStyles = ['car', 'wagon', 'suv', 'van'];
 const paints = new Map();
 const distanceModels = new Map();
-const midPaints=new Map()
+const midPaints=new Map(),cabPaints=new Map()
 const paintTag=0xff00ff
-// Opaque middle-distance meshes use magenta as a reserved paint mask.
+// Cabins and opaque middle-distance meshes use magenta as a reserved paint mask.
 // Sharing geometry across paint jobs keeps the pool bounded by body styles.
-function finishFor(hex,mid=false){
-  const pool=mid?midPaints:paints
+function finishFor(hex,mid=false,cab=false){
+  const pool=mid?midPaints:cab?cabPaints:paints
   if(!pool.has(hex)){
     const mat=new THREE.MeshStandardMaterial({
       color:hex,side:THREE.DoubleSide,vertexColors:true,
       metalness:mid?.22:.396,roughness:mid?.39:.201,envMapIntensity:mid?1:.91,
     })
-    if(mid)mat.onBeforeCompile=shader=>{
+    if(mid||cab)mat.onBeforeCompile=shader=>{
       shader.vertexShader='varying float painted;\n'+shader.vertexShader.replace(
         '#include <color_vertex>',`
           #include <color_vertex>
@@ -225,6 +226,20 @@ class Batch {
         const multiplier = shading[Math.min(index, n - 1 - index)];
         for (let channel = 0; channel < 3; channel++) this.colors[start + 3 * i + channel] *= multiplier;
       }
+    }
+  }
+
+  include(source,tint){
+    const first=this.positions.length/3
+    for(const n of source.indices)this.indices.push(first+n)
+    this.positions.push(...source.positions)
+    if(tint===paintTag){
+      for(let i=0;i<source.colors.length;i+=3)
+        this.colors.push(source.colors[i],0,source.colors[i])
+    }else this.colors.push(...source.colors)
+    if(source.alpha){
+      this.alpha??=[]
+      source.alpha.forEach((value,i)=>{this.alpha[first+i]=value})
     }
   }
 
@@ -773,13 +788,41 @@ function formula(parts) {
 }
 
 const tools = {wheelPair, plate, headlightGlow, rearSignal,fenders}
-function buildModel(style, compact) {
+// A truck is assembled from shared buffers. Each tractor is modelled once
+// per quality tier, as are the six chassis / trailer sets. Only the small
+// light strip needs a new buffer per pairing. Keep the three opaque draws.
+const tractors=new Map(), trailers=new Map()
+function truckModel(style,compact,cab){
+  const suffix=compact?'-compact':''
+  const front=cab+suffix, back=style+suffix
+  if(!tractors.has(front)){
+    const paint=new Batch(), matte=new Batch(), shiny=new Batch(), lights=new Batch()
+    tractor({paint,matte,shiny,lights,compact,cab},tools)
+    const shell=new Batch()
+    shell.include(paint,paintTag)
+    shell.include(matte)
+    shell.include(shiny)
+    tractors.set(front,{paint:shell.finish(),lights})
+  }
+  if(!trailers.has(back)){
+    const matte=new Batch(), shiny=new Batch(), lights=new Batch(), indicator=new Batch()
+    semi({style,variant:freightStyles.indexOf(style),compact,matte,shiny,lights,indicator},tools)
+    trailers.set(back,{matte:matte.finish(),shiny:shiny.finish(),indicator:indicator.finish(),lights})
+  }
+  const tractorModel=tractors.get(front), trailer=trailers.get(back)
+  const lights=new Batch()
+  lights.include(tractorModel.lights)
+  lights.include(trailer.lights)
+  return {...trailer,paint:tractorModel.paint,lights:lights.finish()}
+}
+
+function buildModel(style, compact, cab) {
+  if(cab)return truckModel(style,compact,cab)
   const parts = {
-    style, variant:freightStyles.indexOf(style), compact, paint: new Batch(), matte: new Batch(), shiny: new Batch(),
+    style, compact, paint: new Batch(), matte: new Batch(), shiny: new Batch(),
     lights: new Batch(), indicator: new Batch(),
   };
   if (style === 'formula') formula(parts);
-  else if (parts.variant>=0) semi(parts, tools);
   else if (compactStyles.includes(style)) compactCar(parts, tools);
   else if (outdoorStyles.includes(style)) outdoorCar(parts, tools);
   else if (vanStyles.includes(style) || style === 'suv') {
@@ -795,8 +838,9 @@ function buildModel(style, compact) {
 
 // Beyond ~40 screen pixels across, the silhouette and active lamps carry the
 // identity of a vehicle. Bake all opaque surfaces into one draw at this range.
-function distantBody(style) {
-  if (distanceModels.has(style)) return distanceModels.get(style);
+function distantBody(style,cab) {
+  const key=cab?style+':'+cab:style
+  if (distanceModels.has(key)) return distanceModels.get(key);
   const color=paintTag;
   const body = new Batch();
   const truck = freightStyles.includes(style);
@@ -804,62 +848,10 @@ function distantBody(style) {
   const sport = style === 'sport';
   const wagon = style === 'wagon';
   if (truck) {
-    // The full-size lamp batch stays on the vehicle. Keep recesses just
-    // behind those lenses while collapsing the cab to a few swept sections.
-    const steel=0x6a737c, alloy=0xb3bdc6
-    const front=[
-      [.283,1.136,-7.984],[.434,1.219,-8.102],[1.121,1.231,-8.089],
-      [1.961,1.229,-8.074],[2.963,1.197,-7.898],[3.366,1.152,-7.667],
-      [3.71,1.12,-7.293],[3.962,1.024,-6.733],
-    ]
-    const cab=(u,[y,w,z])=>[u*w,y,z+.055*u*u+.239*u**18]
-    body.grid(color,10,front.length-1,(u,v,i,j)=>cab(2*u-1,front[j]),true)
-    body.quad(color,cab(-1,front.at(-1)),cab(1,front.at(-1)),
-      [1.024,3.962,-5.671],[-1.024,3.962,-5.671],true)
-    body.quad(color,[-1.192,.38,-5.671],[1.192,.38,-5.671],
-      [1.024,3.962,-5.671],[-1.024,3.962,-5.671])
-    function fascia(c,y,h,w,W,z,Z=z){
-      body.quad(c,[-w,y,z],[w,y,z],[W,y+h,Z],[-W,y+h,Z],true)
-    }
-    fascia(black,1.935,1.079,1.147,1.108,-8.106,-7.92)
-    fascia(windowTint,1.996,.901,1.087,1.068,-8.112,-7.964)
-    fascia(charcoal,2.886,.145,1.156,1.148,-8.004,-7.967)
-    fascia(silver,1.833,.048,1.067,1.102,-8.132)
-    fascia(black,.396,.529,.647,.813,-8.118)
-    fascia(black,1.014,.762,.834,1.037,-8.119)
-    for(let i=0;i<4;i++){
-      const w=.806+i*.052
-      fascia(steel,.458+i*.128,.036,w*.79,w*.79,-8.143)
-      fascia(alloy,1.083+i*.192,.043,w,w+.014,-8.143)
-    }
-    body.add(new THREE.CircleGeometry(.129,10).rotateY(Math.PI).translate(0,1.542,-8.161),silver)
-    fascia(white,.65,.116,.265,.265,-8.157)
+    const marker=new Batch()
+    tractor({paint:marker,matte:body,shiny:body,compact:true,cab},tools,true)
+    body.include(marker,paintTag)
     trailerFar(body,freightStyles.indexOf(style),false)
-    for(const s of sides){
-      body.grid(color,1,front.length-1,(u,v,i,j)=>{
-        const [y,w]=front[j]
-        return i?[w*s,y,-5.671]:cab(s,front[j])
-      },s>0)
-      function flank(c,z,y,w,h,x=1.244,rake=0){
-        body.quad(c,[s*x,y,z],[s*x,y,z+w],[s*x,y+h,z+w+rake],[s*x,y+h,z+rake],s>0)
-      }
-      flank(windowTint,-7.732,1.952,1.379,1.014,1.236,.142)
-      flank(windowTint,-6.244,2.112,.384,.828,1.236,.142)
-      flank(black,-6.834,1.955,.055,1.011,1.244,.142)
-      flank(black,-6.613,1.772,.233,.072)
-      flank(steel,-6.372,.438,.552,.606)
-      for(const y of [.44,.651,.867])flank(charcoal,-6.355,y,.496,.11,1.252)
-      body.add(new THREE.RingGeometry(.505,.582,8,1,0,Math.PI)
-        .rotateY(s*Math.PI/2).translate(s*1.253,.498,-6.963),charcoal)
-      body.box(charcoal,s*1.418,2.405,-7.821,.198,.737,.157)
-      body.box(black,s*1.281,2.68,-7.736,.285,.062,.105)
-      body.quad(black,[s*.115,1.984,-8.13],[s*.981,2.033,-8.13],
-        [s*.981,2.065,-8.13],[s*.115,2.016,-8.13],s>0)
-      body.quad(black,[s*.737,.456,-8.129],[s*1.168,.456,-7.963],
-        [s*1.188,.901,-7.949],[s*.856,.901,-8.133],s>0)
-      body.box(steel,s*1.031,.662,-5.153,.402,.607,1.828)
-      for(const z of [-5.735,-4.573])flank(charcoal,z,.368,.086,.588)
-    }
   } else if (compactStyles.includes(style)) {
     compactMid(body,style,color)
   } else if (outdoorStyles.includes(style)) {
@@ -1048,13 +1040,13 @@ function distantBody(style) {
     }
   }
   const geometry = body.finish();
-  distanceModels.set(style, geometry);
+  distanceModels.set(key, geometry);
   return geometry;
 }
 
 // Silhouettes share one draw across vehicle families. Only tagged surfaces
 // use the chosen paint, while lamps retain their colours at dusk.
-function proxyBody(style) {
+function proxyBody(style,tractorStyle) {
   const mesh = new Batch()
   const head = 0xfff0ce, tail=0xfb192c
   const truck=freightStyles.includes(style), race=style==='formula', van=vanStyles.includes(style)
@@ -1078,12 +1070,15 @@ function proxyBody(style) {
     mesh.quad(windowTint,lower(-1,end),lower(1,end),upper(1,roofEnd),upper(-1,roofEnd))
   }
   if(truck){
-    mesh.box(paintTag,0,2.2,-6.91,2.43,3.54,2.58)
-    rectangle(0x192331,0,1.92,-8.213,2.29,1.08)
-    rectangle(charcoal,0,.505,-8.219,1.8,1.25)
+    const high=tractorStyle==='scania',star=tractorStyle==='mercedes'
+    const roof=high?4:star?3.94:3.88
+    mesh.box(paintTag,0,(roof+.43)/2,-6.91,2.43,roof-.43,2.58)
+    rectangle(0x192331,0,1.92,-8.213,2.29,high?1.27:1.08)
+    rectangle(charcoal,0,.505,-8.219,high?1.64:star?1.53:2.31,1.34)
+    rectangle(silver,0,star?1.22:1.57,-8.232,star?.42:high?1.02:1.88,star?.41:.136)
     trailerFar(mesh,freightStyles.indexOf(style),true)
     for(const x of [-.9,.9]){
-      lamp(true,x,.68,-8.26,.46,.214)
+      lamp(true,x,high?.87:star?.72:.69,-8.26,high?.36:.46,star?.16:.21)
       lamp(false,x,.734,8.19,.49,.185)
     }
   }else if(race){
@@ -1159,23 +1154,24 @@ export function distantTraffic(scene) {
   return createHorizonBatch(scene,proxyBody)
 }
 
-function geometryFor(style, compact) {
-  const key=style+(compact?'-compact':'')
-  if(!shapes.has(key))shapes.set(key,buildModel(style,compact))
+function geometryFor(style, compact, cab) {
+  const key=style+(cab||'')+(compact?'-compact':'')
+  if(!shapes.has(key))shapes.set(key,buildModel(style,compact,cab))
   return shapes.get(key)
 }
 
 // Build one cached body during an idle slice of the intro or menu. The
 // on-demand path remains available to browsers without idle callbacks.
 export function warmVehicle(style,compact){
-  geometryFor(style,compact)
-  distantBody(style)
+  const cab=tractorFor(style)
+  geometryFor(style,compact,cab)
+  distantBody(style,cab)
 }
 
 export function selectTrafficDetail(group,compact){
   const data=group.userData
   if(data.compact===compact)return
-  const model=geometryFor(group.name,compact)
+  const model=geometryFor(group.name,compact,data.cab)
   const {detail,lights,blinker}=data
   const close=detail.levels[0].object
   close.children[0].geometry=model.paint
@@ -1188,10 +1184,11 @@ export function selectTrafficDetail(group,compact){
   data.compact=compact
 }
 
-export function createTrafficVehicle(kind, colorHexNumber=0x798795, id, compact=false) {
+export function createTrafficVehicle(kind, colorHexNumber=0x798795, id, compact=false, tractorStyle) {
   const oldStyle=colorHexNumber%3===0?'wagon':'car'
   const style=kind==='car'?carStyles[id%carStyles.length]??oldStyle:kind
-  const model=geometryFor(style,compact)
+  const cab=tractorFor(style,tractorStyle)
+  const model=geometryFor(style,compact,cab)
   const group=new THREE.Group()
   group.name=style
   const blinker=new THREE.Mesh(model.indicator,flash)
@@ -1200,25 +1197,33 @@ export function createTrafficVehicle(kind, colorHexNumber=0x798795, id, compact=
   const detail=new THREE.LOD()
   const close=new THREE.Group()
   close.add(
-    new THREE.Mesh(model.paint,finishFor(colorHexNumber)),
+    new THREE.Mesh(model.paint,finishFor(colorHexNumber,false,cab)),
     new THREE.Mesh(model.matte,trim),
     new THREE.Mesh(model.shiny,glass),
   )
-  const distant=new THREE.Mesh(distantBody(style),finishFor(colorHexNumber,true))
+  const distant=new THREE.Mesh(distantBody(style,cab),finishFor(colorHexNumber,true))
   detail.addLevel(close,0)
   detail.addLevel(distant,34,.11)
   distant.visible=false
   const lights=new THREE.Mesh(model.lights,lamps)
   group.add(blinker,lights,detail)
-  Object.assign(group.userData,{lights,detail,blinker,tint:new THREE.Color(colorHexNumber)})
+  Object.assign(group.userData,{cab,lights,detail,blinker,tint:new THREE.Color(colorHexNumber)})
   selectTrafficDetail(group,compact)
   return group
 }
 
-export function repaintVehicle(group,color){
-  const {detail,tint}=group.userData
+export function repaintVehicle(group,color,cab=group.userData.cab){
+  const data=group.userData
+  const {detail,tint}=data
+  if(cab!==data.cab){
+    data.cab=tractorFor(group.name,cab)
+    const model=geometryFor(group.name,data.compact,data.cab)
+    detail.levels[0].object.children[0].geometry=model.paint
+    data.lights.geometry=model.lights
+    detail.levels[1].object.geometry=distantBody(group.name,data.cab)
+  }
   tint.setHex(color)
-  detail.levels[0].object.children[0].material=finishFor(color)
+  detail.levels[0].object.children[0].material=finishFor(color,false,data.cab)
   detail.levels[1].object.material=finishFor(color,true)
 }
 

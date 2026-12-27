@@ -2,7 +2,7 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {Box3,Color,Scene,Vector3} from 'three'
 import {fleetSequence} from '../src/fleet-sequence.js'
-import {catalog,passengerStyles,freightStyles,vanStyles} from '../src/vehicle-catalog.js'
+import {catalog,passengerStyles,freightStyles,vanStyles,cabStyles} from '../src/vehicle-catalog.js'
 import {createTrafficVehicle,repaintVehicle,distantTraffic,selectTrafficDetail,signalVehicle} from '../src/traffic.js'
 
 const models=Object.keys(catalog)
@@ -177,4 +177,47 @@ test('shuffled traffic rotates all body styles independently of the replay',()=>
     }
   }
   assert.ok(orders.size>20)
+})
+
+test('all tractor/trailer combinations share geometry and survive pool reuse',()=>{
+  const deck=fleetSequence(38272)
+  const combos=new Set()
+  let last
+  for(let i=0;i<100;i++){
+    const cabs=new Set()
+    for(let n=0;n<3;n++){
+      const {style,cab}=deck('truck')
+      assert.notEqual(cab,last)
+      last=cab
+      cabs.add(cab)
+      combos.add(style+':'+cab)
+    }
+    assert.deepEqual(cabs,new Set(cabStyles))
+  }
+  assert.equal(combos.size,18)
+  for(const compact of [false,true]){
+    const fronts=new Map(),parts=new Set()
+    for(const style of freightStyles){
+      const recycled=vehicle(style,compact)
+      const [,chassis,wheels]=closeGeometry(recycled)
+      for(const cab of cabStyles){
+        const fresh=createTrafficVehicle(style,0x596acd,0,compact,cab)
+        const geometry=closeGeometry(fresh)
+        if(compact)assert.ok(triangles(geometry)<12000,style+' '+cab)
+        const [shell]=geometry
+        if(!fronts.has(cab))fronts.set(cab,shell)
+        parts.add(shell)
+        assert.equal(fronts.get(cab),shell)
+        repaintVehicle(recycled,0x596acd,cab)
+        assert.equal(recycled.userData.cab,cab)
+        const updated=closeGeometry(recycled)
+        updated.forEach((g,i)=>assert.equal(g,geometry[i]))
+        assert.equal(updated[1],chassis)
+        assert.equal(updated[2],wheels)
+        assert.equal(recycled.userData.detail.levels[1].object.geometry,
+          fresh.userData.detail.levels[1].object.geometry)
+      }
+    }
+    assert.equal(parts.size,3)
+  }
 })

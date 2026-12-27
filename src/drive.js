@@ -145,15 +145,15 @@ function vehicles(scene, addShadow,profile) {
     }
     requestIdleCallback(prepare)
   }
-  function take({style,color},width,length){
+  function take({style,color,cab},width,length){
     // Repaint an idle vehicle in place. A new combination of paint and
     // body style never requires another geometry or another shadow.
     if(!available.has(style))available.set(style,[])
     let model=available.get(style).pop()
     if(model){
-      repaintVehicle(model,color)
+      repaintVehicle(model,color,cab)
     }else{
-      model=createTrafficVehicle(style,color,0,lightweight())
+      model=createTrafficVehicle(style,color,0,lightweight(),cab)
       model.userData.key=style
       addShadow(model,width,length)
       scene.add(model)

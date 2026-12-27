@@ -6,6 +6,13 @@ export const vanStyles=['van','courier','service']
 export const passengerStyles=['car','wagon','suv',...compactStyles,...outdoorStyles,...vanStyles]
 export const freightStyles=['truck','tanker','container','reefer','curtain','cargo']
 
+export const cabNames={mercedes:'Mercedes-Benz Actros L',scania:'Scania S',man:'MAN TGX'}
+export const cabStyles=Object.keys(cabNames)
+export function tractorFor(style,cab){
+  const n=freightStyles.indexOf(style)
+  return n<0?null:cabStyles.includes(cab)?cab:cabStyles[n%cabStyles.length]
+}
+
 // Default paint, height of the camera target, longitudinal scale, display name.
 export const catalog={
   car:       [0x304f76,.69,.97,'Limousine'],

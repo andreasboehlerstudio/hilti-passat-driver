@@ -6,9 +6,11 @@ import { fleetLogo } from './fleet-logo.js'
 import { studioLight } from './studio-light.js'
 import { graphicsProfile } from './device.js'
 
-import {catalog,freightStyles,passengerStyles} from './vehicle-catalog.js'
+import {catalog,freightStyles,passengerStyles,cabNames,tractorFor} from './vehicle-catalog.js'
 
-const picker=document.querySelector('select')
+const picker=document.querySelector('#fahrzeug')
+const cabPicker=document.querySelector('#zugmaschine')
+for(const [key,name] of Object.entries(cabNames))cabPicker.add(new Option(name,key))
 for(const [label,keys] of [['Pkw und Transporter',passengerStyles],['Rennwagen',['sport','formula']],['Lkw',freightStyles]]){
   const group=document.createElement('optgroup')
   group.label=label
@@ -128,17 +130,23 @@ async function start(){
     if(e.key==='-')p.radius*=1.1
     orient(p)
   })
-  function show(key){
+  function show(key,requestedCab){
+    const cab=tractorFor(key,requestedCab)
+    const cacheKey=cab?key+':'+cab:key
+    const keepPose=truck&&!!cab
     const [paint,height,scale]=catalog[key]??[0,.71,1]
     picker.value=key
+    cabPicker.closest('label').hidden=!cab
+    if(cab)cabPicker.value=cab
+    document.body.toggleAttribute('data-truck',!!cab)
     if(car)scene.remove(car)
-    if(!garage.has(key)){
-      const model=createTrafficVehicle(key,paint,0,profile.compact)
+    if(!garage.has(cacheKey)){
+      const model=createTrafficVehicle(key,paint,0,profile.compact,cab)
       // Stay at studio detail even when zoomed out on tall phones.
       model.userData.detail.autoUpdate=false
-      garage.set(key,model)
+      garage.set(cacheKey,model)
     }
-    car=garage.get(key)
+    car=garage.get(cacheKey)
     scene.add(car)
     truck=freightStyles.includes(key)
     lengthScale=scale
@@ -146,21 +154,36 @@ async function start(){
     for(const s of tyreShadows)s.visible=!truck
     controls.target.set(0,height,0)
     controls.minDistance=truck?9.4:3.1
-    mark(active||'hero')
-    const name=picker.selectedOptions[0].text
+    const name=picker.selectedOptions[0].text+(cab?' · '+cabNames[cab]:'')
     document.title=name+' · HILTI Passat Driver'
     canvas.setAttribute('aria-label',name+' in 3D. Ziehen oder Pfeiltasten zum Drehen, Mausrad oder zwei Finger zum Zoomen.')
-    resize()
+    // Keep an inspected angle or manual close-up across tractor changes.
+    if(keepPose)draw()
+    else{
+      mark(active||'hero')
+      resize()
+    }
   }
-  picker.addEventListener('change',()=>{
-    show(picker.value)
+  function updateLink(){
     const url=new URL(location.href)
     url.searchParams.set('fahrzeug',picker.value)
+    if(truck)url.searchParams.set('zugmaschine',cabPicker.value)
+    else url.searchParams.delete('zugmaschine')
     history.replaceState(null,'',url)
+  }
+  const search=new URLSearchParams(location.search)
+  const key=search.get('fahrzeug')
+  // Use each trailer's default until a tractor is selected explicitly.
+  let preferred=freightStyles.includes(key)&&Object.hasOwn(cabNames,search.get('zugmaschine'))
+    ?search.get('zugmaschine'):null
+  for(const control of [picker,cabPicker])control.addEventListener('change',()=>{
+    if(control===cabPicker)preferred=cabPicker.value
+    show(picker.value,preferred)
+    updateLink()
   })
   window.addEventListener('resize',resize)
-  const key=new URLSearchParams(location.search).get('fahrzeug')
-  show(Object.hasOwn(catalog,key)?key:'passat')
+  show(Object.hasOwn(catalog,key)?key:'passat',preferred)
+  if(search.has('zugmaschine')&&!preferred)updateLink()
   status.hidden=true
 }
 

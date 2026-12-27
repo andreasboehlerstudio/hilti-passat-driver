@@ -72,8 +72,11 @@ test('only the configured page and local dev origin can access the board', async
 test('invalid input, tampering and rate limits cannot alter the board', async t => {
   const { get, post, env } = fixture(t)
   for (const name of ['x', 'a@b.de', 'x'.repeat(19), '<img>']) await post({ name, replay: short }, 400)
-  for (const replay of [short + 'gA', short.replace('3962', '9999'), 'HPD1.1.1.0.', short.replace('HPD1','HPD3')]) {
+  for (const replay of [short + 'gA', short.replace('3962', '9999'), 'HPD1.1.1.0.']) {
     await post({ name: 'Andy', replay }, 400)
+  }
+  for (const prefix of ['HPD0', 'HPD4', 'HPD03', 'HPD', 'HPD31', 'hpd3', 'HPD3 ', '']) {
+    await post({ name: 'Andy', replay: prefix + short.slice(4) }, 400)
   }
   await post({ name: 'Andy', replay: 'x'.repeat(68000) }, 413)
   env.LIMITER = { limit: async () => ({ success: false }) }
@@ -99,9 +102,12 @@ test('replays restore paired cars and only publish a complete personal best', as
   assert.equal(db.prepare('SELECT count(*) AS n FROM replay_checks').get().n, 0)
 })
 
-test('HPD2 resumes a run with a middle-lane flash and active indicator alongside HPD1 scores', async t => {
+test('HPD2 and HPD3 resume the same six-bit inputs under their own rules alongside HPD1', async t => {
   const { post, get, db } = fixture(t)
   await post({ name: 'Old', replay: short })
+  // Recorded before changing difficulty (b21b8c4). Do not regenerate this
+  // result with the active rules. It must also work for already-open tabs.
+  const archived = 'HPD2.123.498.2370.IECCJUCQV0DBVECgEUA'
   const inputs = [[0, BLINK], [1, 0], [75, RIGHT], [76, 0], [250, FLASH], [251, 0],
     [420, LEFT], [421, 0], [455, BLINK], [456, 0]]
   const run = createRun(123)
@@ -111,17 +117,34 @@ test('HPD2 resumes a run with a middle-lane flash and active indicator alongside
     step(run, mask)
   }
   assert.ok(run.crashed && run.tick > 480)
-  const data = { name: 'New', replay: buildReplay(123, inputs, run) }
-  let result = await post(data)
-  const saved = db.prepare('SELECT progress FROM replay_checks WHERE cursor = ?').get(result.cursor)
-  const checkpoint = JSON.parse(saved.progress).run
-  assert.ok(checkpoint.indicator)
-  assert.ok(checkpoint.cars.some(car => car.flashed && car.flashLane === 1))
-  for (let i = 0; result.cursor && i < 12; i++) result = await post({ ...data, cursor: result.cursor })
-  assert.equal(result.improved, true)
+  const current = buildReplay(123, inputs, run)
+  assert.equal(current.split('.')[0], 'HPD3')
+  assert.equal(current.split('.')[4], archived.split('.')[4])
+  assert.notEqual(current, archived.replace('HPD2', 'HPD3'))
+  // A fresh submission with a relabelled HPD2 result must also fail once
+  // the two simulations diverge, even without reusing an existing cursor.
+  const relabelled = { name: 'Wrong', replay: archived.replace('HPD2', 'HPD3') }
+  const { cursor } = await post(relabelled)
+  await post({ ...relabelled, cursor }, 400)
+  assert.equal((await get()).length, 1)
+  for (const [name, replay, other] of [['Previous', archived, 'HPD3'], ['Current', current, 'HPD2']]) {
+    const data = { name, replay }
+    let result = await post(data)
+    assert.ok(result.cursor)
+    const saved = db.prepare('SELECT progress FROM replay_checks WHERE cursor = ?').get(result.cursor)
+    const checkpoint = JSON.parse(saved.progress).run
+    assert.ok(checkpoint.indicator)
+    assert.ok(checkpoint.cars.some(car => car.flashed && car.flashLane === 1))
+    await post({ name, cursor: result.cursor, replay: other + replay.slice(4) }, 409)
+    for (let i = 0; result.cursor && i < 12; i++) result = await post({ ...data, cursor: result.cursor })
+    assert.equal(result.improved, true)
+  }
   const board = await get()
   assert.equal(board.find(entry => entry.name === 'Old').score, '3962')
-  assert.equal(board.find(entry => entry.name === 'New').score, String(run.score))
+  assert.deepEqual(board.find(entry => entry.name === 'Previous'),
+    { name: 'Previous', score: '2370', distance: 509, speed: 237 })
+  assert.equal(board.find(entry => entry.name === 'Current').score, String(run.score))
+  assert.equal(db.prepare('SELECT count(*) AS n FROM replay_checks').get().n, 0)
 })
 
 test('abandoned replays expire and a full board rejects lower scores', async t => {

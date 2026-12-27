@@ -64,8 +64,10 @@ export function createHorizonBatch(scene,makeProxy){
     const limit=(compact?69:108)*(freightStyles.includes(group.name)?1.32:1)
     detail.visible=lights.visible=true
     if(z<=limit||count===slots)return
-    if(!proxies.has(group.name))proxies.set(group.name,makeProxy(group.name))
-    const part=proxies.get(group.name)
+    const {cab}=group.userData
+    const key=cab?group.name+':'+cab:group.name
+    if(!proxies.has(key))proxies.set(key,makeProxy(group.name,cab))
+    const part=proxies.get(key)
     const n=part.attributes.position.count, k=part.index.count
     // Overflow falls back to the normal LOD instead of dropping a vehicle.
     if(firstVertex+n>vertices||firstIndex+k>indices)return

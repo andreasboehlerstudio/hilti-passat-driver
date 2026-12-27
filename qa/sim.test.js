@@ -93,10 +93,44 @@ test('long runs can clear traffic, encounter both exotics and replay exactly', (
 test('with an occupied middle lane, flashing alone at full speed is too late', () => {
   const s = createRun(123)
   let waited = false
-  for (let i = 0; i < 45 * HZ && !s.crashed; i++) {
+  for (let i = 0; i < 75 * HZ && !s.crashed; i++) {
     step(s, GAS | (s.flashReady ? FLASH : 0))
     if (i < 15 * HZ) assert.equal(s.blocked, false)
     if (s.waiting) waited = true
   }
   assert.ok(waited && s.crashed)
+})
+
+test('new gaps depend on driving time alone and stop shrinking after four minutes', () => {
+  function gap(seconds, distance) {
+    const s = createRun(123)
+    s.distance = distance
+    s.tick = seconds * HZ - 1
+    s.cars = s.cars.filter(c => c.z < 300)
+    const next = s.nextId
+    step(s, 0)
+    return s.cars.find(c => c.id === next).z
+  }
+  assert.equal(gap(1, 0), gap(30, 2000))
+  assert.equal(gap(120, 5000), gap(120, 12000))
+  assert.ok(gap(30, 1000) > gap(120, 5000))
+  assert.ok(gap(120, 5000) > gap(240, 15000))
+  assert.equal(gap(240, 15000), gap(720, 60000))
+})
+
+test('increasing density leaves room to react and bounds the traffic pool', () => {
+  for (const seed of [0, 123, 0xffffffff]) {
+    const s = createRun(seed)
+    const totals = [0, 0, 0, 0, 0]
+    for (let i = 0; i < 300 * HZ; i++) {
+      step(s, (s.blocked ? BRAKE : GAS) | (s.flashReady && i % 30 === 0 ? FLASH : 0))
+      if (s.tick <= 30 * HZ) assert.ok(!s.cars.some(c => c.boxed))
+      assert.ok(s.cars.length <= 20)
+      totals[Math.floor(i / (60 * HZ))] += s.cars.length
+    }
+    assert.equal(s.crashed, false)
+    assert.ok(totals[2] > totals[0] && totals[4] > totals[2])
+    assert.ok(totals[4] > 1.3 * totals[0])
+    assert.ok(s.overtakeCount > 500)
+  }
 })

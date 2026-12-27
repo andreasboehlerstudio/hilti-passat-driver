@@ -1,6 +1,7 @@
 const API = import.meta.env?.DEV ? 'http://127.0.0.1:8787/scores' : 'https://hpd-rangliste.wardrobedraft-service.workers.dev/scores'
 
-// HPD2 adds a sixth input bit for BLINK. The tick delta is still variable-length.
+// HPD3 changes the difficulty rules but keeps HPD2’s six-bit input masks
+// and variable-length tick deltas.
 // Most button releases take one byte. Pauses need no special handling.
 function pack(inputs) {
   let bytes = ''
@@ -19,7 +20,7 @@ function pack(inputs) {
 }
 
 export function buildReplay(seed,inputs,state) {
-  return ['HPD2', seed >>> 0, state.tick, state.score, pack(inputs)].join('.')
+  return ['HPD3', seed >>> 0, state.tick, state.score, pack(inputs)].join('.')
 }
 
 let cache, pending

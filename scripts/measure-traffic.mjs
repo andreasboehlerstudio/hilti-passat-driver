@@ -13,11 +13,11 @@ try{
   await page.route('**/@vite/client*',r=>r.fulfill({contentType:'text/javascript',body:''}))
   // Compare identical routes under Vite with the previous release checked
   // out only in memory. All unrelated code stays on the current revision.
-  const baseline=name=>execFileSync('git',['show','be1e8dd:src/'+name+'.js'],{encoding:'utf8'})
+  const baseline=name=>execFileSync('git',['show','b21b8c4:src/'+name+'.js'],{encoding:'utf8'})
   const drive=await (await page.request.get('http://127.0.0.1:5187/src/drive.js')).text()
   const three=drive.match(/import \* as T from ['"]([^'"]+)['"]/)[1]
   const before=name=>baseline(name).replace("from 'three'", "from '"+three+"'")
-  if(prior)for(const name of ['traffic','traffic-truck','traffic-cars','traffic-utility']){
+  if(prior)for(const name of ['traffic','traffic-truck','traffic-trailers','traffic-batch','vehicle-catalog','fleet-sequence']){
     await page.route('**/src/'+name+'.js*',r=>r.fulfill({contentType:'text/javascript',body:before(name)}))
   }
   // Instrument only the local test runner. Render a real game frame, then
@@ -64,7 +64,7 @@ try{
     for(const seed of seeds)for(let i=0;i<12;i++){
       const {image,...stats}=await page.evaluate(d=>window.measure(d),{i,profile,seed})
       if(errors.length)throw Error(errors.join('\n').slice(-1550))
-      if(image)await writeFile('qa/'+(prior?'single-':'varied-')+profile+'-cars-'+i+(sweep?'-'+seed:'')+'.png',Buffer.from(image.split(',')[1],'base64'))
+      if(image)await writeFile('qa/'+(prior?'oldcab-':'newcab-')+profile+'-cars-'+i+(sweep?'-'+seed:'')+'.png',Buffer.from(image.split(',')[1],'base64'))
       frames.push(stats)
     }
     const average=k=>Math.round(frames.reduce((s,f)=>s+f[k],0)/frames.length)

@@ -80,15 +80,29 @@ test('cars and trucks move in the available direction without off-lane points or
 
 test('middle-lane drivers prefer the right, but occasionally move left if safe', () => {
   let left = 0
-  for (let seed = 0; seed < 100; seed++) {
+  for (let seed = 0; seed < 10000; seed++) {
     const s = setup(1, [[1, 125]], seed)
     step(s, FLASH)
     if (s.cars[0].direction === -1) left++
   }
-  assert.ok(left > 0 && left < 30)
-  const s = setup(1, [[1, 125], [2, 124, 127, 'truck']])
+  assert.ok(left >= 480 && left <= 520, String(left))
+})
+
+test('a truck on the right makes a driver wait for a gap without rerolling', () => {
+  const s = setup(1, [[1, 125], [2, 124, 95, 'truck']])
+  const [car, truck] = s.cars
+  step(s, 0)
+  assert.ok(s.blocked)
   step(s, FLASH)
-  assert.equal(s.cars.find(c => c.id === 1).direction, -1)
+  assert.ok(car.pending)
+  for (let i = 0; i < 180; i++) {
+    step(s, i % 2 ? FLASH : 0)
+    if (car.blink) assert.equal(car.direction, 1)
+    if (car.z - truck.z < 16) assert.equal(car.x, LANE_WIDTH)
+    assert.equal(truck.blink, false)
+  }
+  assert.equal(car.x, 2 * LANE_WIDTH)
+  assert.equal(s.crashed, false)
 })
 
 test('a closing gap and an occupied truck slot prevent an unsafe merge', () => {

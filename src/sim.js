@@ -128,7 +128,7 @@ function selectTarget(s) {
       (car.pending && !car.boxed && car.z < Math.max(50, (s.speed - car.speed) / 2))
   })
   s.blocked = s.waiting || (!!target && (target.boxed ||
-    (lane === 1 ? !openGap(s, target, 2) && !openGap(s, target, 0) : !openGap(s, target, 1))))
+    !openGap(s, target, lane === 1 ? 2 : 1)))
 }
 
 function reserve(s, car) {
@@ -141,7 +141,9 @@ function reserve(s, car) {
 function signal(s, car, flash) {
   const lane = car.lane
   car.direction = lane === 2 ? -1 : 1
-  if (lane === 1 && openGap(s, car, 0) && (!openGap(s, car, 2) || random(s) < .16)) {
+  // Decide once per driver. A busy right lane means waiting for a gap,
+  // not automatically cutting left or rolling again on every flash.
+  if (lane === 1 && random(s) < .05 && openGap(s, car, 0)) {
     car.direction = -1
   }
   car.blink = true
@@ -177,10 +179,14 @@ function lights(s, mask, target) {
   if (++s.indicatorTicks >= BLINK_DELAY && openGap(s, target, 1, 0)) signal(s, target, false)
 }
 
+// Only simulation ticks count. Pausing, route choice and distance travelled
+// cannot change the pressure curve. Cap the density for late mobile runs.
 function spawn(s, fast, right) {
+  if (s.cars.length >= 18) return
+  const pressure = Math.min(1, Math.max(0, (s.tick / HZ - 30) / 210))
   if (!right || right.z < 360) {
     const truck = random(s) < 0.42
-    const z = (right?.z ?? 350) + 82 + random(s) * 65
+    const z = (right?.z ?? 350) + (82 - 34 * pressure) + random(s) * (65 - 27 * pressure)
     addCar(s, 2, z, truck ? 88 : 95 + random(s) * 26, truck ? 'truck' : 'car')
   }
   if (fast && fast.z >= 370) return
@@ -194,8 +200,7 @@ function spawn(s, fast, right) {
     addCar(s, 0, 435, (formula ? 253 : 210) + random(s) * 30, s.lastExotic)
     return
   }
-  const difficulty = Math.min(1, s.distance / 7500)
-  if (s.tick > 15 * HZ && s.distance >= s.nextPair && fast?.lane !== 0) {
+  if (s.tick > 30 * HZ && s.distance >= s.nextPair && fast?.lane !== 0) {
     // The pair is initially side by side. Only the targeted driver
     // attempts to pull clear, and still has to wait for a real opening.
     // Don't hide the pair behind a rapidly closing sports car.
@@ -205,14 +210,14 @@ function spawn(s, fast, right) {
     lead.boxed = true
     lead.reaction = 184
     addCar(s, 1, z + 2, lead.speed)
-    s.nextPair = s.distance + 1900 + random(s) * 950
+    s.nextPair = s.distance + 1900 - 750 * pressure + random(s) * (950 - 350 * pressure)
     return
   }
   const lane = fast?.lane === 0 && random(s) < 0.68 ? 1 : 0
   // Leave a response window once the pair has actually cleared the lane.
   const front = fast?.z ?? 350
   const behindPair = s.cars.some(c => c.boxed && c.z > front - 25)
-  const z = front + 93 + random(s) * 52 - difficulty * 28 + (behindPair ? 95 : 0)
+  const z = front + (93 - 37 * pressure) + random(s) * (52 - 22 * pressure) + (behindPair ? 95 : 0)
   addCar(s, lane, z, (lane === 0 ? 136 : 112) + random(s) * 31)
 }
 

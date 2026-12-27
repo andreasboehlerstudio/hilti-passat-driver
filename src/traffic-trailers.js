@@ -51,14 +51,13 @@ function panel(batch,s,x,y,z,w,h,color,offset=0){
 }
 
 // Each haulier has a matching cab visor, nameplate and door accents.
-export function cabTrim({variant:v,matte:b},nose){
+export function cabTrim({variant:v,matte:b}){
   if(!v)return
   const accent=[0,gold,white,cyan,lime,orange][v]
   const backing=v===1?gold:base[v]
-  b.grid(backing,6,1,(u,t)=>nose((u-.5)*1.392,3.126+t*.259,.014),true)
-  lettering(b,v,(a,h)=>nose(-a*.253,3.256+h*.203,.032))
-  b.grid(accent,12,1,(u,t)=>nose((u-.5)*2.107,1.79+.026*t,.028),true)
   for(const s of pairs){
+    panel(b,s,1.243,1.674,-6.979,1.271,.21,backing)
+    lettering(b,v,(a,h)=>[s*1.251,1.674+h*.147,-6.979-s*a*.192])
     panel(b,s,1.245,1.515,-6.979,1.283,.062,accent,-.048)
     panel(b,s,1.245,1.452,-6.934,1.281,.023,accent,-.016)
   }
