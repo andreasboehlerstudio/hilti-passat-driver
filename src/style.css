@@ -904,7 +904,12 @@ body:not([data-screen="menu"]) #graphics{display:none}
 .formats button[aria-pressed=true]{color:white;border-color:#ff3650;background:#e506251f}
 .formats button[aria-pressed=true]::before{color:#ff4059}
 .formats button:hover{border-color:white}
-#shareHint{grid-area:hint;align-self:center;min-height:2.5em;color:#d0d1d9;text-align:center;font-size:14px;line-height:1.25;text-wrap:balance}
+.challenge-copy{grid-area:hint;display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+#shareHint{color:#d0d1d9;font-size:14px;line-height:1.25;text-wrap:balance}
+#challengeLink{min-width:0;flex:1;user-select:text;font-size:16px;padding:8px;border:1px solid #fff4;background:#111216;color:#fff}
+#copyChallenge{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px;font-size:14px;font-weight:700;flex:none}
+#copyChallenge svg{width:18px;height:18px}
+#copyChallenge:hover{color:#ffabb2}
 .share-actions{grid-area:actions;min-height:50px}
 .share-actions>*{min-height:50px;font-size:16px}
 #shareFile,#shareFile[hidden]+#saveFile{background:var(--red);border-color:transparent}
@@ -932,4 +937,17 @@ body:not([data-screen="menu"]) #graphics{display:none}
   #shareHint{font-size:16px}
   .formats button{min-height:56px}
   .share-actions,.share-actions>*{min-height:54px}
+}
+
+/* An invitation sets a target, never a personal record. */
+#challengePrompt{display:block;color:white;text-transform:none;font:700 clamp(12px,1.05vw,19px)/1.2 Barlow,sans-serif;letter-spacing:0;margin:0 0 .22em;overflow-wrap:anywhere}
+#start:has(#challengePrompt:not([hidden])){padding-block:.34em .4em;text-align:left}
+#pace.goal{color:#ffe1a0}
+#pace.goal svg{display:none}
+#pace.goal #driveTime{color:white}
+#pace.goal #personalBest{max-width:min(26vw,240px);overflow:hidden;text-overflow:ellipsis}
+#scoreLabel.goal{display:block;max-width:100%;overflow-wrap:anywhere;letter-spacing:.04em}
+@media (orientation:landscape) and (max-height:540px){
+  #challengePrompt{font-size:11px}
+  #start:has(#challengePrompt:not([hidden])){padding-block:5px;width:max(200px,51vh)}
 }

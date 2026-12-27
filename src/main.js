@@ -1,6 +1,6 @@
 import { createRun, step, LEFT, RIGHT, GAS, BRAKE, FLASH, BLINK, HZ } from './sim.js'
 import { rankAt, ranks } from './ranks.js'
-import { shareCard, scoreCard, savedCard } from './share.js'
+import { shareCard, scoreCard, savedCard, challengeTarget } from './share.js'
 import { DriverVoice } from './voice.js'
 import comments from '../scripts/lines.json'
 import { DriveAudio } from './audio.js'
@@ -47,11 +47,23 @@ function saveLocal(key,value){
   try{localStorage.setItem('hpd.'+key,value)}catch{}
 }
 
+// Freeze the target when the run starts. Opening a second invitation or
+// going back in the browser must not change the result of a running drive.
+let runGoal=null
+function showInvitation(){
+  const score=challengeTarget(location.hash)
+  const prompt=el('challengePrompt')
+  prompt.hidden=score===null
+  prompt.textContent=score===null?'':'Knacke '+points.format(score)+(score===1n?' Punkt':' Punkte')
+}
+window.addEventListener('hashchange',()=>{if(screen==='menu')showInvitation()})
+
 function show(name){
   stopShowcase()
   screen=name
   document.body.dataset.screen=name
   if(name==='menu'){
+    showInvitation()
     el('menuRoad').textContent=stage.road
     el('menuDestination').textContent=stage.city
     queueShowcase()
@@ -78,7 +90,9 @@ function show(name){
   const panel=!!labels[name]
   el('overlay').hidden=!panel
   if(!panel)return
-  el('heading').textContent=labels[name]
+  el('heading').textContent=name==='end'&&runGoal!==null
+    ? (run.score>runGoal?'Geknackt!':'Nicht ganz!')
+    : labels[name]
   for(const id of ['maps','newsletter','quality','help','board','error','stats'])el(id).hidden=id!==(name==='end'?'stats':name)
   el('confirm').querySelector('span').textContent=({end:'Nochmal fahren',paused:'Weiterfahren',error:'Neu laden'})[name]||'Zurück'
   el('home').hidden=!['end','paused','error'].includes(name)
@@ -299,7 +313,13 @@ citySearch.onkeydown=event=>{
     choices.find(b=>!b.hidden)?.click()
   }
 }
-el('home').onclick=menu
+el('home').onclick=()=>{
+  // Retrying keeps the challenge. Returning home ends it.
+  if(runGoal!==null&&runGoal===challengeTarget(location.hash)){
+    history.replaceState(history.state,'',location.pathname+location.search)
+  }
+  menu()
+}
 el('confirm').onclick=()=>{
   if(screen==='end')start()
   else if(screen==='paused')resume()
@@ -464,7 +484,8 @@ function finish(){
   }
   const result=rankAt(run.tick)
   showRank(result)
-  el('scoreLabel').textContent=record?'Neuer Rekord':'Punkte'
+  el('scoreLabel').classList.toggle('goal',runGoal!==null)
+  el('scoreLabel').textContent=runGoal!==null?'Ziel · '+points.format(runGoal):record?'Neuer Rekord':'Punkte'
   el('result').textContent=points.format(run.score)
   el('result').classList.toggle('wide',run.score>=10000000n)
   const stats=[['Strecke',km(run.distance)],['Spitze',Math.round(run.bestSpeed)+' km/h'],['Überholt',points.format(run.overtakeCount)]]
@@ -693,7 +714,9 @@ async function start(){
     draw.setStage(stage.start)
     run=createRun(seed)
     lastSecond=-1
-    el('personalBest').textContent=best?points.format(best):'–'
+    runGoal=challengeTarget(location.hash)
+    el('pace').classList.toggle('goal',runGoal!==null)
+    el('personalBest').textContent=runGoal!==null?'Ziel '+points.format(runGoal):best?points.format(best):'–'
     inputs=[]
     lastMask=remainder=0
     hud()

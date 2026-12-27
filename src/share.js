@@ -1,3 +1,4 @@
+import { encode } from 'uqr'
 import { rankAt, ranks } from './ranks.js'
 
 // Keep the same run's numbers together, even across a reload. No nickname,
@@ -22,6 +23,28 @@ const red='#e50625'
 const numbers=new Intl.NumberFormat('de-DE')
 const display='italic 900 60px "Barlow Condensed"'
 const label='700 36px Barlow'
+
+// A challenge only carries a point target. It is not a verified score,
+// and never imports a player name, replay or local record.
+export function challengeURL(score){
+  return 'https://andreasboehlerstudio.github.io/hilti-passat-driver/#ziel='+score
+}
+
+export function challengeTarget(hash){
+  const match=/^#ziel=(0|[1-9][0-9]{0,29})$/.exec(hash)
+  return match?BigInt(match[1]):null
+}
+
+export function sharePayload(file,score,accepts){
+  const files=[file]
+  const url=challengeURL(score)
+  const text='Schaffst du mehr als '+numbers.format(BigInt(score))+(String(score)==='1'?' Punkt':' Punkte')+' in HILTI Passat Driver?'
+  // Some share sheets allow attachments with text but no separate URL.
+  for(const payload of [{files,text,url},{files,text:text+'\n'+url},{files}]){
+    try{if(accepts(payload))return payload}catch{ /* Try the simpler payload. */ }
+  }
+  return null
+}
 
 // Draw the same paths and medal colours as the result screen. The source can
 // be hidden or showing a different drive when opened from the main menu.
@@ -119,30 +142,50 @@ function drawCard(ctx,photo,logo,card,record,story){
   ctx.shadowColor='transparent'
   ctx.shadowBlur=ctx.shadowOffsetY=0
 
-  const medal=paintBadge(ctx,rank.level,79,lower+8,137)
-  text('HILTI-DIENSTGRAD   '+rank.level+' / '+(ranks.length-1),250,lower+57,32,735,label,medal)
+  const medal=paintBadge(ctx,rank.level,76,lower+13,115)
+  text('HILTI-DIENSTGRAD   '+rank.level+' / '+(ranks.length-1),218,lower+48,29,475,label,medal)
   const name=rank.title.toUpperCase()
   if(name.length>23&&name.includes(' ')){
     const split=name.indexOf(' ')
-    text(name.slice(0,split),248,lower+123,62,746)
-    text(name.slice(split+1),248,lower+177,62,746)
-  }else text(name,246,lower+151,97,748)
-  const line=lower+(story?229:204)
+    text(name.slice(0,split),215,lower+102,60,475)
+    text(name.slice(split+1),215,lower+154,60,475)
+  }else text(name,215,lower+127,82,475)
+  const line=lower+(story?211:195)
   ctx.fillStyle='#ffffff4d'
-  ctx.fillRect(78,line,924,2)
+  ctx.fillRect(78,line,611,2)
   ctx.fillStyle=red
-  ctx.fillRect(78,line,95,5)
+  ctx.fillRect(78,line,90,5)
   const stats=[
-    ['FAHRZEIT',time,78,235],
-    ['SPITZE',String(card.speed),401,160,'km/h'],
-    ['ÜBERHOLT',numbers.format(card.passed),754,245],
+    ['FAHRZEIT',time,78,162],
+    ['SPITZE',String(card.speed),288,117,'km/h'],
+    ['ÜBERHOLT',numbers.format(card.passed),529,161],
   ]
   for(const [name,value,x,limit,unit] of stats){
-    text(name,x,line+60,32,limit,label,'#cdced4')
-    const length=text(value,x-3,line+145,90,limit)
-    if(unit)text(unit,x+length+12,line+145,51,106)
+    text(name,x,line+57,29,limit,label,'#cdced4')
+    const length=text(value,x-3,line+135,75,limit)
+    if(unit)text(unit,x+length+6,line+135,39,77)
   }
-  for(const x of [348,703])slash(x+10,line+41,3,101,'#ffffff3d')
+  for(const x of [251,491])slash(x+10,line+37,3,95,'#ffffff3d')
+
+  // An opaque four-module quiet zone and integer pixels keep the code
+  // readable even if a messenger rescales the full image.
+  const qr=encode(challengeURL(card.score),{ecc:'M',border:4})
+  const scale=Math.floor(270/qr.size)
+  const size=scale*qr.size
+  const x=732+Math.floor((270-size)/2)
+  const y=lower+Math.floor((270-size)/2)+(story?10:0)
+  ctx.fillStyle='#fff'
+  ctx.fillRect(x,y,size,size)
+  ctx.fillStyle='#000'
+  for(let row=0;row<qr.size;row++){
+    for(let col=0;col<qr.size;col++){
+      if(qr.data[row][col])ctx.fillRect(x+col*scale,y+row*scale,scale,scale)
+    }
+  }
+  const caption=lower+(story?302:290)
+  slash(738,caption,264,51,red)
+  ctx.textAlign='center'
+  text('KNACK DEN SCORE!',865,caption+38,38,235)
 }
 
 async function render(card,record,story){
@@ -172,7 +215,9 @@ function createDialog(){
   const save=el('saveFile')
   const storyButton=el('formatStory')
   const postButton=el('formatPost')
-  let card,record,file,url,version=0
+  const copy=el('copyChallenge')
+  const link=el('challengeLink')
+  let card,record,payload,url,version=0
 
   function release(){
     version++
@@ -180,7 +225,7 @@ function createDialog(){
     preview.removeAttribute('src')
     save.removeAttribute('href')
     if(url)URL.revokeObjectURL(url)
-    url=file=null
+    url=payload=null
   }
 
   async function prepare(story){
@@ -191,6 +236,8 @@ function createDialog(){
     postButton.setAttribute('aria-pressed',!story)
     progress.hidden=false
     progress.textContent='Bild wird erstellt …'
+    link.hidden=true
+    hint.hidden=false
     hint.textContent=''
     try{
       const png=await render(card,record,story)
@@ -204,19 +251,14 @@ function createDialog(){
       save.href=url
       save.download=name
       preview.hidden=save.hidden=false
-      // Prepare before the tap. Web Share requires a fresh user gesture,
-      // and some apps only accept the image when sent without a text URL.
-      if(navigator.share&&navigator.canShare){
-        try{
-          const candidate=new File([png],name,{type:'image/png'})
-          if(navigator.canShare({files:[candidate]}))file=candidate
-        }catch{ /* Image download remains available. */ }
+      // Build the payload before the tap to preserve transient user activation.
+      if(navigator.share&&navigator.canShare&&typeof File!=='undefined'){
+        const file=new File([png],name,{type:'image/png'})
+        payload=sharePayload(file,card.score,data=>navigator.canShare(data))
       }
-      send.hidden=!file
+      send.hidden=!payload
       send.disabled=false
-      hint.textContent=file
-        ? 'Fehlt WhatsApp oder Instagram im Teilen-Menü? Speichere das Bild für deine App.'
-        : 'Speichere das Bild und öffne es in WhatsApp oder Instagram.'
+      hint.textContent=payload?.text?'Bild mit Spiellink':'Der QR-Code führt zum Spiel.'
     }catch{
       if(token!==version||!dialog.open)return
       progress.textContent='Bild konnte nicht erstellt werden.'
@@ -226,14 +268,37 @@ function createDialog(){
     }
   }
 
+  copy.onclick=async()=>{
+    const token=version
+    try{
+      await navigator.clipboard.writeText(link.value)
+      if(token!==version)return
+      hint.hidden=false
+      link.hidden=true
+      hint.textContent='Spiellink kopiert!'
+    }catch{
+      if(token!==version)return
+      hint.hidden=true
+      link.hidden=false
+      link.focus()
+      link.select()
+      link.setSelectionRange(0,link.value.length)
+    }
+  }
   send.onclick=async()=>{
-    if(!file||send.disabled)return
+    if(!payload||send.disabled)return
     const token=version
     send.disabled=true
-    try{await navigator.share({files:[file]})}
+    try{await navigator.share(payload)}
     catch(error){
-      if(token===version&&error?.name!=='AbortError')
-        hint.textContent='Teilen nicht möglich. Speichere das Bild und wähle es in deiner App aus.'
+      if(token!==version||error?.name==='AbortError')return
+      link.hidden=true
+      hint.hidden=false
+      if(payload.text){
+        // A fresh user tap is required for a second share attempt.
+        payload={files:payload.files}
+        hint.textContent='Erneut tippen für Bild ohne Text.'
+      }else hint.textContent='Bitte Bild speichern und Link kopieren.'
     }finally{
       if(token===version)send.disabled=false
     }
@@ -244,10 +309,11 @@ function createDialog(){
   dialog.addEventListener('close',()=>{if(!dialog.open)release()})
   return (data,highscore)=>{
     card=data
+    link.value=challengeURL(card.score)
     record=highscore
     const {rank,time}=rankAt(card.tick)
     el('shareTitle').textContent=record?'Highscore teilen':'Fahrt teilen'
-    preview.alt='HILTI Passat Driver · '+numbers.format(BigInt(card.score))+' Punkte · '+rank.title+' · Fahrzeit '+time
+    preview.alt='HILTI Passat Driver · '+numbers.format(BigInt(card.score))+' Punkte · '+rank.title+' · Fahrzeit '+time+' · QR-Code zum Spiel'
     dialog.showModal()
     prepare(true)
   }
