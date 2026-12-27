@@ -1,6 +1,6 @@
 import { createRun, step, LEFT, RIGHT, GAS, BRAKE, FLASH, BLINK, HZ } from './sim.js'
 import { rankAt, ranks } from './ranks.js'
-import { shareCard, scoreCard, savedCard, challengeTarget } from './share.js'
+import { shareCard, scoreCard, savedCard, challengeTarget, readChallenge, nickname } from './share.js'
 import { DriverVoice } from './voice.js'
 import comments from '../scripts/lines.json'
 import { DriveAudio } from './audio.js'
@@ -49,12 +49,15 @@ function saveLocal(key,value){
 
 // Freeze the target when the run starts. Opening a second invitation or
 // going back in the browser must not change the result of a running drive.
-let runGoal=null
+let runGoal=null,challenger=''
 function showInvitation(){
-  const score=challengeTarget(location.hash)
+  const invite=readChallenge(location.hash)
   const prompt=el('challengePrompt')
-  prompt.hidden=score===null
-  prompt.textContent=score===null?'':'Knacke '+points.format(score)+(score===1n?' Punkt':' Punkte')
+  prompt.hidden=!invite
+  el('startCaption').textContent=invite?.name?'Rekord knacken':'Fahrt starten'
+  if(!invite)return
+  const {name,score}=invite
+  prompt.textContent=(name?name+' · ':'Knacke ')+points.format(score)+(score===1n?' Punkt':' Punkte')
 }
 window.addEventListener('hashchange',()=>{if(screen==='menu')showInvitation()})
 
@@ -478,6 +481,7 @@ function finish(){
     saveLocal('best',String(best))
   }
   lastCard=scoreCard(run)
+  lastCard.nickname=nickname(el('nickname').value)
   if(record||(!bestCard && best>0n && run.score===best)){
     bestCard=lastCard
     saveLocal('bestCard',JSON.stringify(bestCard))
@@ -485,7 +489,7 @@ function finish(){
   const result=rankAt(run.tick)
   showRank(result)
   el('scoreLabel').classList.toggle('goal',runGoal!==null)
-  el('scoreLabel').textContent=runGoal!==null?'Ziel · '+points.format(runGoal):record?'Neuer Rekord':'Punkte'
+  el('scoreLabel').textContent=runGoal!==null?(challenger||'Ziel')+' · '+points.format(runGoal):record?'Neuer Rekord':'Punkte'
   el('result').textContent=points.format(run.score)
   el('result').classList.toggle('wide',run.score>=10000000n)
   const stats=[['Strecke',km(run.distance)],['Spitze',Math.round(run.bestSpeed)+' km/h'],['Überholt',points.format(run.overtakeCount)]]
@@ -515,7 +519,19 @@ function finish(){
   },300)
 }
 
-el('shareRun').onclick=()=>shareCard(lastCard,lastCard===bestCard)
+// A later, lower-scoring run may be by someone else on this device.
+function rememberDriver(){
+  if(!lastCard||screen!=='end')return
+  const name=nickname(el('nickname').value)
+  if(lastCard.nickname===name)return
+  lastCard.nickname=name
+  if(lastCard===bestCard)saveLocal('bestCard',JSON.stringify(bestCard))
+}
+el('nickname').onchange=rememberDriver
+el('shareRun').onclick=()=>{
+  rememberDriver()
+  shareCard(lastCard,lastCard===bestCard)
+}
 el('record').onclick=()=>{
   if(!bestCard)return
   stopShowcase()
@@ -536,13 +552,14 @@ el('hearAgain').onclick=()=>{
 el('openBoard').onclick=()=>board(true)
 el('scoreForm').onsubmit=async event=>{
   event.preventDefault()
-  const name=el('nickname').value.normalize('NFC').trim()
+  const name=nickname(el('nickname').value)
   const hint=el('sendHint')
-  if(!/^[\p{L}0-9._ -]{2,18}$/u.test(name)){
+  if(!name){
     hint.textContent='Wähle 2–18 Zeichen aus Buchstaben, Ziffern, Leerzeichen, Punkt, Bindestrich und Unterstrich.'
     return
   }
   if(screen!=='end'||el('send').disabled)return
+  rememberDriver()
   const token=++submission
   el('send').disabled=el('nickname').disabled=true
   hint.textContent='Fahrt wird geprüft …'
@@ -714,7 +731,9 @@ async function start(){
     draw.setStage(stage.start)
     run=createRun(seed)
     lastSecond=-1
-    runGoal=challengeTarget(location.hash)
+    const invite=readChallenge(location.hash)
+    runGoal=invite?.score??null
+    challenger=invite?.name||''
     el('pace').classList.toggle('goal',runGoal!==null)
     el('personalBest').textContent=runGoal!==null?'Ziel '+points.format(runGoal):best?points.format(best):'–'
     inputs=[]

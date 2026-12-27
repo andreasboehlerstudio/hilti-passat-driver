@@ -9,7 +9,10 @@ import {ranks} from '../src/ranks.js'
 const apple=process.argv.includes('webkit')
 const engine=apple?'webkit':'chromium'
 const issues=[]
-const challenge=score=>'https://andreasboehlerstudio.github.io/hilti-passat-driver/#ziel='+score
+const player='Mia aus Köln'
+const longName='Wolfgang W. Wagner'
+const challenge=(score,name='')=>'https://andreasboehlerstudio.github.io/hilti-passat-driver/#ziel='+score+
+  (name?'&name='+encodeURIComponent(name):'')
 const dev=await createServer({server:{host:'127.0.0.1',port:5186,hmr:false,watch:null},logLevel:'error'})
 const sample=`
   window.sample=async(seconds,pts)=>{
@@ -27,6 +30,20 @@ const sample=`
   }
 `
 function mockShare(support){
+  // Capture the real score drawing calls to check disclosure in the raster,
+  // independently of the link, alt text and caption. Keep no canvas alive.
+  const fill=CanvasRenderingContext2D.prototype.fillText
+  const seen=new WeakSet()
+  window.cardLines=[]
+  CanvasRenderingContext2D.prototype.fillText=function(text,...args){
+    const c=this.canvas
+    if(c.width===1080&&[1920,1350].includes(c.height)&&document.getElementById('shareDialog')?.open){
+      if(!seen.has(c))window.cardLines=[]
+      seen.add(c)
+      window.cardLines.push(String(text))
+    }
+    return fill.call(this,text,...args)
+  }
   window.shares=[]
   window.copied=[]
   window.cancelShare=false
@@ -75,11 +92,20 @@ async function layout(page,selectors){
   },selectors)
   if(bad.length)issues.push([page.viewportSize(),bad])
 }
-async function copyChallenge(page,score){
+async function checkName(page,name){
+  const alt=await page.locator('#shareImage').getAttribute('alt')
+  const drawing=await page.evaluate(()=>window.cardLines.join(' ').toUpperCase())
+  assert.ok(drawing.length>0)
+  const expected=name||player
+  assert.equal(alt.includes(expected),!!name,'Name in accessible preview')
+  assert.equal(drawing.includes(expected.toUpperCase()),!!name,'Name painted on share image')
+  if(name)assert.ok(await page.locator('#includeName').isChecked())
+}
+async function copyChallenge(page,score,name=''){
   const count=await page.evaluate(()=>window.copied.length)
   await page.locator('#copyChallenge').tap()
   await page.waitForFunction(n=>window.copied.length>n,count)
-  assert.deepEqual(await page.evaluate(n=>window.copied.slice(n),count),[challenge(score)])
+  assert.deepEqual(await page.evaluate(n=>window.copied.slice(n),count),[challenge(score,name)])
 }
 // Decode the rendered PNG with an independent reader. Re-encode the
 // smaller exports as JPEG to exercise typical messaging compression.
@@ -109,7 +135,7 @@ async function checkQR(page,expected){
   assert.deepEqual(values,[expected,expected,expected])
 }
 
-async function compareDownload(page,label,height){
+async function compareDownload(page,label,height,nickname){
   const count=await page.evaluate(()=>window.shares.length)
   await page.locator('#shareFile').tap()
   await page.waitForFunction(n=>window.shares.length===n+1,count)
@@ -118,9 +144,9 @@ async function compareDownload(page,label,height){
     return {text,url,count:files.length}
   })
   assert.equal(payload.count,1)
-  assert.equal(payload.url,challenge(8173406))
+  assert.equal(payload.url,challenge(8173406,nickname))
   assert.match(payload.text,/\b8\.173\.406\b/)
-  assert.doesNotMatch(payload.text,/Testname/)
+  assert.equal(payload.text.includes(player),!!nickname,'Name in the invitation')
   const {name,type,url}=await page.evaluate(async()=>{
     const file=window.shares.at(-1).files[0]
     if(!(file instanceof File))throw Error('Missing shared File')
@@ -177,23 +203,42 @@ try{
       await route.fulfill({response,body:await response.text()+sample,contentType:'application/javascript'})
     })
     const tap=id=>page.locator('#'+id).tap()
-    await page.goto(origin)
+    const nickname=native?player:support==='image'?longName:support==='text'?'Leni Lichthupe':''
+    // Open the sender's named link in a fresh recipient context without
+    // contacting GitHub or importing the challenger as the local driver.
+    const incoming=support==='none'
+    await page.goto(incoming?origin+'/'+new URL(challenge(8173406,player)).hash:origin)
     await page.locator('#menu').waitFor()
+    if(incoming){
+      const prompt=page.locator('#challengePrompt')
+      await prompt.waitFor()
+      assert.ok((await prompt.textContent()).includes(player))
+      assert.match(await prompt.textContent(),/8\.173\.406/)
+      assert.equal(await page.locator('#nickname').inputValue(),'')
+      await page.screenshot({path:'qa/share-'+engine+'-incoming.png',animations:'disabled'})
+      await tap('start')
+      await page.locator('#findCity').fill('Hamburg')
+      await page.locator('.stage:visible').tap()
+      await page.locator('#hud').waitFor()
+      assert.equal(await page.locator('#personalBest').textContent(),'Ziel 8.173.406')
+    }
     const [seconds,score,level]=native?[387,8173406,7]:support==='text'?[238,4692518,6]:[14,20703,1]
     await page.evaluate(([time,points])=>window.sample(time,points),[seconds,score])
     await page.locator('#stats').waitFor()
-    await page.locator('#nickname').fill('Testname')
+    if(nickname)await page.locator('#nickname').fill(nickname)
+    else assert.equal(await page.locator('#nickname').inputValue(),'')
     await page.evaluate(()=>document.fonts.ready)
     const verifyResult=async()=>{
       await page.locator('#shareDialog').waitFor({state:'hidden'})
       await page.locator('#stats').waitFor()
-      assert.equal(await page.locator('#nickname').inputValue(),'Testname')
+      assert.equal(await page.locator('#nickname').inputValue(),nickname)
       assert.equal(await page.locator('#rankName').textContent(),ranks[level].title)
       assert.equal(await page.locator('#result').textContent(),score.toLocaleString('de-DE'))
       assert.equal(await page.locator('#driveDuration').textContent(),Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0'))
     }
     await verifyResult()
-    const sizes=native?[[390,844],[320,568],[568,320],[844,390],[1366,800]]:[[390,844]]
+    const sizes=native?[[390,844],[320,568],[568,320],[844,390],[1366,800]]:
+      nickname===longName?[[390,844],[320,568],[568,320]]:[[390,844]]
     for(const [width,height] of sizes){
       await page.setViewportSize({width,height})
       await layout(page,['shareRun','result','driveDuration','rankName','confirm','home'])
@@ -204,18 +249,21 @@ try{
     assert.equal(await page.locator('#shareFile').isVisible(),canSend)
     const buttons=['closeShare','formatStory','formatPost','saveFile','shareImage','copyChallenge']
     if(canSend)buttons.push('shareFile')
+    buttons.push('includeName','shareName')
+    await checkName(page,nickname)
     for(const [width,height] of sizes){
       await page.setViewportSize({width,height})
       await page.screenshot({path:'qa/share-'+engine+'-'+(native?'':support+'-')+width+'.png',animations:'disabled'})
       await layout(page,buttons)
       await tap('formatPost')
       await ready(page,1350)
+      await checkName(page,nickname)
       await layout(page,buttons)
       await tap('formatStory')
       await ready(page,1920)
     }
     await page.setViewportSize({width:390,height:844})
-    await copyChallenge(page,score)
+    await copyChallenge(page,score,nickname)
     assert.equal(await page.evaluate(()=>window.shares.length),0)
     if(native){
       await page.evaluate(()=>{window.cancelShare=true})
@@ -225,12 +273,24 @@ try{
       // A cancellation must never trigger a second, file-only share sheet.
       assert.equal(await page.evaluate(()=>window.shares.length),1)
       await page.evaluate(()=>{window.cancelShare=false})
-      await compareDownload(page,'story',1920)
+      await compareDownload(page,'story',1920,nickname)
       await tap('formatPost')
       await ready(page,1350)
-      await compareDownload(page,'post',1350)
+      await compareDownload(page,'post',1350,nickname)
       assert.equal(await page.evaluate(()=>window.shares.length),3)
+
+      // Opt out on the same drive, including the QR pixels on the exported PNG.
+      await tap('includeName')
+      await ready(page,1350)
+      assert.equal(await page.locator('#includeName').isChecked(),false)
+      await checkName(page,'')
+      await copyChallenge(page,8173406)
+      await compareDownload(page,'anonymous',1350,'')
+      await tap('includeName')
+      await ready(page,1350)
+      await checkName(page,nickname)
     }else if(support==='image'){
+      await checkQR(page,challenge(score,nickname))
       await tap('shareFile')
       await page.waitForFunction(()=>window.shares.length>0)
       assert.ok(await page.evaluate(()=>{
@@ -239,6 +299,21 @@ try{
           payload.files?.length===1&&payload.files[0] instanceof File&&payload.files[0].type==='image/png'
       }),'A file-only target must receive just one PNG')
     }else{
+      if(incoming){
+        await checkQR(page,challenge(score))
+        // The recipient may add a display name just for this reply.
+        const edit=page.locator('#shareName')
+        await edit.fill('Böhler')
+        await edit.fill('Böhler 42')
+        await ready(page,1920)
+        await checkName(page,'Böhler 42')
+        await copyChallenge(page,score,'Böhler 42')
+        await checkQR(page,challenge(score,'Böhler 42'))
+        await edit.fill('private@email.test')
+        await ready(page,1920)
+        await copyChallenge(page,score)
+        await checkQR(page,challenge(score))
+      }
       const [download]=await Promise.all([page.waitForEvent('download'),tap('saveFile')])
       assert.match(download.suggestedFilename(),/\.png$/i)
       assert.equal(await download.failure(),null)
@@ -255,9 +330,11 @@ try{
       // The next drive must share its own values without replacing a better record.
       await page.evaluate(()=>window.sample(14,20703))
       await page.locator('#stats').waitFor()
+      assert.equal(await page.locator('#nickname').inputValue(),nickname)
       await tap('shareRun')
       await ready(page,1920)
-      await copyChallenge(page,20703)
+      await checkName(page,nickname)
+      await copyChallenge(page,20703,nickname)
       const alt=()=>page.locator('#shareImage').getAttribute('alt')
       assert.match(await alt(),/20\.703 Punkte · Praktikant · Fahrzeit 0:14/)
       await tap('closeShare')
@@ -265,7 +342,8 @@ try{
       await page.locator('#menu').waitFor()
       await tap('record')
       await ready(page,1920)
-      await copyChallenge(page,8173406)
+      await checkName(page,nickname)
+      await copyChallenge(page,8173406,nickname)
       assert.match(await alt(),/8\.173\.406 Punkte · HILTI-Legende · Fahrzeit 6:27/)
       await tap('closeShare')
       await page.locator('#menu').waitFor()

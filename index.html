@@ -49,7 +49,7 @@
     <img class="studio" src="./studio.svg" alt="Andreas Boehler Studio">
     <div class="menu-main">
       <h1><img src="./hilti.svg" alt="HILTI"><span>Passat</span><span>Driver<i></i></span></h1>
-      <button class="primary" id="start" aria-haspopup="dialog"><span><small id="challengePrompt" hidden></small>Fahrt starten</span><svg><use href="#go"/></svg></button>
+      <button class="primary" id="start" aria-haspopup="dialog"><span><small id="challengePrompt" hidden></small><span id="startCaption">Fahrt starten</span></span><svg><use href="#go"/></svg></button>
       <div class="subnav">
         <button id="ranking"><svg><use href="#cup"/></svg>Rangliste</button>
         <button id="rules"><svg><use href="#keyboard"/></svg>Spielhilfe</button>
@@ -237,7 +237,7 @@
         </div>
         <div id="entry">
         <form id="scoreForm">
-          <label for="nickname">Spitzname für die Rangliste</label>
+          <label for="nickname">Spitzname für Rangliste &amp; Teilen</label>
           <div class="action-row">
             <input id="nickname" minlength="2" maxlength="18" placeholder="Dein Spitzname" autocomplete="nickname" spellcheck="false" required>
             <button type="submit" id="send"><svg><use href="#cup"/></svg>Eintragen</button>
@@ -260,6 +260,7 @@
     </div>
     <div class="share-preview">
       <img id="shareImage" alt="" hidden>
+      <p id="shareHint" role="status"></p>
       <span id="shareProgress" role="status">Bild wird erstellt …</span>
     </div>
     <div class="formats" role="group" aria-label="Bildformat">
@@ -267,9 +268,14 @@
       <button id="formatPost" aria-pressed="false">Beitrag <span>4:5</span></button>
     </div>
     <div class="challenge-copy">
-      <p id="shareHint" role="status"></p>
+      <div class="alias-control">
+        <label for="includeName" title="Spitzname auf Bild und im Link anzeigen">
+          <input type="checkbox" id="includeName" aria-label="Spitzname auf Bild und im Link anzeigen">
+        </label>
+        <input id="shareName" maxlength="18" aria-label="Spitzname zum Teilen" autocomplete="off" placeholder="Spitzname" enterkeyhint="done" spellcheck="false">
+      </div>
       <input id="challengeLink" aria-label="Spiellink zum Kopieren" readonly hidden>
-      <button id="copyChallenge"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5V3H4v13h1"/></svg>Link kopieren</button>
+      <button id="copyChallenge" aria-label="Spiellink kopieren" title="Link kopieren"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5V3H4v13h1"/></svg><span>Link<span class="copy-label"> kopieren</span></span></button>
     </div>
     <div class="share-actions">
       <button id="shareFile" hidden><svg aria-hidden="true"><use href="#shareIcon"/></svg>Teilen</button>

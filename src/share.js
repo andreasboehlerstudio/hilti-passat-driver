@@ -1,8 +1,14 @@
 import { encode } from 'uqr'
 import { rankAt, ranks } from './ranks.js'
 
-// Keep the same run's numbers together, even across a reload. No nickname,
-// replay or contact data ever goes into a share image.
+// Use the same nickname rules as the leaderboard. Only an explicitly
+// selected display name can accompany the run. Never share contact data.
+export function nickname(value){
+  if(typeof value!=='string')return ''
+  const name=value.normalize('NFC').trim()
+  return /^[\p{L}0-9._ -]{2,18}$/u.test(name)?name:''
+}
+
 export function scoreCard(run){
   return {
     score:String(run.score), tick:run.tick, speed:Math.round(run.bestSpeed),
@@ -24,21 +30,34 @@ const numbers=new Intl.NumberFormat('de-DE')
 const display='italic 900 60px "Barlow Condensed"'
 const label='700 36px Barlow'
 
-// A challenge only carries a point target. It is not a verified score,
-// and never imports a player name, replay or local record.
-export function challengeURL(score){
-  return 'https://andreasboehlerstudio.github.io/hilti-passat-driver/#ziel='+score
+// The recipient's own name and record are independent of this invitation.
+export function challengeURL(score,value){
+  const name=nickname(value)
+  return 'https://andreasboehlerstudio.github.io/hilti-passat-driver/#ziel='+score+
+    (name?'&name='+encodeURIComponent(name):'')
+}
+
+export function readChallenge(hash){
+  const match=/^#ziel=(0|[1-9][0-9]{0,29})(?:&name=([^&]{1,216}))?$/.exec(hash)
+  if(!match)return null
+  let name=''
+  if(match[2]){
+    try{name=nickname(decodeURIComponent(match[2]))}catch{return null}
+    if(!name)return null
+  }
+  return {score:BigInt(match[1]),name}
 }
 
 export function challengeTarget(hash){
-  const match=/^#ziel=(0|[1-9][0-9]{0,29})$/.exec(hash)
-  return match?BigInt(match[1]):null
+  return readChallenge(hash)?.score??null
 }
 
-export function sharePayload(file,score,accepts){
+export function sharePayload(file,score,accepts,value){
   const files=[file]
-  const url=challengeURL(score)
-  const text='Schaffst du mehr als '+numbers.format(BigInt(score))+(String(score)==='1'?' Punkt':' Punkte')+' in HILTI Passat Driver?'
+  const name=nickname(value)
+  const url=challengeURL(score,name)
+  const text=(name?name+' fordert dich heraus! ':'')+'Schaffst du mehr als '+
+    numbers.format(BigInt(score))+(String(score)==='1'?' Punkt':' Punkte')+' in HILTI Passat Driver?'
   // Some share sheets allow attachments with text but no separate URL.
   for(const payload of [{files,text,url},{files,text:text+'\n'+url},{files}]){
     try{if(accepts(payload))return payload}catch{ /* Try the simpler payload. */ }
@@ -132,9 +151,20 @@ function drawCard(ctx,photo,logo,card,record,story){
   for(let i=0;i<3;i++)slash(324+title+i*21,top,13,48,[red,'#e5062599','#e5062555'][i])
 
   const base=story?658:407
-  const tag=record?'MEIN HIGHSCORE':'MEINE PUNKTE'
-  slash(84,base-232,record?280:245,56,red)
-  text(tag,98,base-190,40,record?299:254,display)
+  if(card.nickname){
+    const tag=record?'HIGHSCORE':'PUNKTE'
+    const tagWidth=record?215:158
+    ctx.font=label.replace('36px','47px')
+    const nameWidth=Math.min(900-tagWidth,Math.ceil(ctx.measureText(card.nickname).width)+54)
+    slash(84+tagWidth,base-242,nameWidth,66,'#101117ec')
+    slash(84,base-242,tagWidth,66,red)
+    text(tag,99,base-195,43,tagWidth-40)
+    text(card.nickname,106+tagWidth,base-194,47,nameWidth-54,label)
+  }else{
+    const tag=record?'MEIN HIGHSCORE':'MEINE PUNKTE'
+    slash(84,base-232,record?280:245,56,red)
+    text(tag,98,base-190,40,record?299:254,display)
+  }
   ctx.shadowColor='#03040c96'
   ctx.shadowBlur=22
   ctx.shadowOffsetY=6
@@ -169,7 +199,7 @@ function drawCard(ctx,photo,logo,card,record,story){
 
   // An opaque four-module quiet zone and integer pixels keep the code
   // readable even if a messenger rescales the full image.
-  const qr=encode(challengeURL(card.score),{ecc:'M',border:4})
+  const qr=encode(challengeURL(card.score,card.nickname),{ecc:'M',border:4})
   const scale=Math.floor(270/qr.size)
   const size=scale*qr.size
   const x=732+Math.floor((270-size)/2)
@@ -217,9 +247,28 @@ function createDialog(){
   const postButton=el('formatPost')
   const copy=el('copyChallenge')
   const link=el('challengeLink')
-  let card,record,payload,url,version=0
+  const include=el('includeName')
+  const alias=el('shareName')
+  let card,record,payload,url,version=0,editTimer,noticeTimer
+
+  // On-screen keyboards shrink the visual viewport, especially in landscape.
+  function fitKeyboard(){
+    const view=window.visualViewport
+    if(!view||!dialog.open)return
+    const keyboard=view.height<innerHeight-65
+    dialog.classList.toggle('editing',keyboard)
+    dialog.classList.toggle('compactEdit',keyboard&&view.height<340)
+    if(keyboard){
+      dialog.style.setProperty('--visible-top',view.offsetTop+'px')
+      dialog.style.setProperty('--visible-height',view.height+'px')
+    }
+  }
+  window.visualViewport?.addEventListener('resize',fitKeyboard)
+  window.visualViewport?.addEventListener('scroll',fitKeyboard)
 
   function release(){
+    clearTimeout(editTimer)
+    clearTimeout(noticeTimer)
     version++
     send.hidden=save.hidden=preview.hidden=true
     preview.removeAttribute('src')
@@ -231,6 +280,14 @@ function createDialog(){
   async function prepare(story){
     release()
     const token=version
+    const name=include.checked?nickname(alias.value):''
+    const imageCard={...card,nickname:name}
+    const {rank,time}=rankAt(card.tick)
+    link.value=challengeURL(card.score,name)
+    preview.alt='HILTI Passat Driver · '+(name?name+' · ':'')+numbers.format(BigInt(card.score))+
+      ' Punkte · '+rank.title+' · Fahrzeit '+time+' · QR-Code zum Spiel'
+    copy.disabled=false
+    include.disabled=!nickname(alias.value)
     storyButton.disabled=postButton.disabled=true
     storyButton.setAttribute('aria-pressed',story)
     postButton.setAttribute('aria-pressed',!story)
@@ -238,27 +295,26 @@ function createDialog(){
     progress.textContent='Bild wird erstellt …'
     link.hidden=true
     hint.hidden=false
-    hint.textContent=''
+    hint.textContent=alias.value.trim()&&!nickname(alias.value)?'Ungültiger Spitzname. Bild und Link bleiben anonym.':''
     try{
-      const png=await render(card,record,story)
+      const png=await render(imageCard,record,story)
       if(token!==version||!dialog.open)return
-      const name='hilti-passat-'+card.score+'-'+(story?'story':'beitrag')+'.png'
+      const filename='hilti-passat-'+card.score+'-'+(story?'story':'beitrag')+'.png'
       url=URL.createObjectURL(png)
       preview.src=url
       await preview.decode()
       if(token!==version||!dialog.open)return
       progress.hidden=true
       save.href=url
-      save.download=name
+      save.download=filename
       preview.hidden=save.hidden=false
       // Build the payload before the tap to preserve transient user activation.
       if(navigator.share&&navigator.canShare&&typeof File!=='undefined'){
-        const file=new File([png],name,{type:'image/png'})
-        payload=sharePayload(file,card.score,data=>navigator.canShare(data))
+        const file=new File([png],filename,{type:'image/png'})
+        payload=sharePayload(file,card.score,data=>navigator.canShare(data),imageCard.nickname)
       }
       send.hidden=!payload
       send.disabled=false
-      hint.textContent=payload?.text?'Bild mit Spiellink':'Der QR-Code führt zum Spiel.'
     }catch{
       if(token!==version||!dialog.open)return
       progress.textContent='Bild konnte nicht erstellt werden.'
@@ -268,6 +324,29 @@ function createDialog(){
     }
   }
 
+  const refresh=()=>prepare(storyButton.getAttribute('aria-pressed')==='true')
+  include.onchange=refresh
+  alias.oninput=()=>{
+    // Don't encode full-size PNGs for every keypress. Invalidate the
+    // previous file and URL immediately so an old name cannot be sent.
+    release()
+    include.checked=!!nickname(alias.value)
+    include.disabled=!include.checked
+    copy.disabled=true
+    link.hidden=true
+    link.value=''
+    hint.textContent=''
+    progress.textContent='Vorschau wird aktualisiert …'
+    progress.hidden=false
+    editTimer=setTimeout(refresh,360)
+  }
+  alias.onkeydown=event=>{
+    if(event.key==='Enter'){
+      event.preventDefault()
+      alias.blur()
+      refresh()
+    }
+  }
   copy.onclick=async()=>{
     const token=version
     try{
@@ -276,6 +355,8 @@ function createDialog(){
       hint.hidden=false
       link.hidden=true
       hint.textContent='Spiellink kopiert!'
+      clearTimeout(noticeTimer)
+      noticeTimer=setTimeout(()=>{hint.textContent=''},1800)
     }catch{
       if(token!==version)return
       hint.hidden=true
@@ -285,6 +366,7 @@ function createDialog(){
       link.setSelectionRange(0,link.value.length)
     }
   }
+  link.onblur=()=>{link.hidden=true}
   send.onclick=async()=>{
     if(!payload||send.disabled)return
     const token=version
@@ -309,12 +391,12 @@ function createDialog(){
   dialog.addEventListener('close',()=>{if(!dialog.open)release()})
   return (data,highscore)=>{
     card=data
-    link.value=challengeURL(card.score)
+    alias.value=nickname(data.nickname)
+    include.checked=!!alias.value
     record=highscore
-    const {rank,time}=rankAt(card.tick)
     el('shareTitle').textContent=record?'Highscore teilen':'Fahrt teilen'
-    preview.alt='HILTI Passat Driver · '+numbers.format(BigInt(card.score))+' Punkte · '+rank.title+' · Fahrzeit '+time+' · QR-Code zum Spiel'
     dialog.showModal()
+    fitKeyboard()
     prepare(true)
   }
 }

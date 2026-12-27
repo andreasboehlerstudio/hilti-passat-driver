@@ -883,7 +883,7 @@ body:not([data-screen="menu"]) #graphics{display:none}
 #closeShare{flex:none;backdrop-filter:none}
 #shareDialog :focus-visible{outline-offset:1px;outline-width:2px}
 .share-preview{
-  grid-area:preview;min-height:0;display:grid;place-items:center;
+  position:relative;grid-area:preview;min-height:0;display:grid;place-items:center;
   grid-template:minmax(0,1fr)/minmax(0,1fr);background:#07080b;overflow:hidden
 }
 #shareImage{
@@ -905,7 +905,21 @@ body:not([data-screen="menu"]) #graphics{display:none}
 .formats button[aria-pressed=true]::before{color:#ff4059}
 .formats button:hover{border-color:white}
 .challenge-copy{grid-area:hint;display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
-#shareHint{color:#d0d1d9;font-size:14px;line-height:1.25;text-wrap:balance}
+#shareHint{
+  position:absolute;bottom:6px;max-width:95%;padding:7px 12px;border-radius:4px;
+  color:#fff;background:#16171bf5;font-size:14px;line-height:1.25;text-align:center;text-wrap:balance
+}
+#shareHint:empty{display:none}
+.alias-control{flex:1;min-width:0;background:#111216;border:1px solid #ffffff38;border-radius:5px;display:flex;align-items:center}
+.alias-control label{width:42px;height:42px;display:grid;place-items:center;cursor:pointer;flex:none}
+#includeName{width:19px;height:19px;accent-color:var(--red);margin:0;cursor:pointer}
+#shareName{min-width:0;flex:1;appearance:none;color:white;background:none;border:0;padding:0 6px 0 0;
+  height:42px;font:700 16px Barlow,sans-serif;user-select:text}
+#shareName::placeholder{font-weight:500;color:#b9bbc4}
+.alias-control:has(#includeName:not(:checked)) #shareName:not(:focus){color:#adaeb5}
+.alias-control:focus-within{border-color:white}
+#shareDialog #shareName:focus-visible{outline:0}
+.challenge-copy:has(#challengeLink:not([hidden])) .alias-control{display:none}
 #challengeLink{min-width:0;flex:1;user-select:text;font-size:16px;padding:8px;border:1px solid #fff4;background:#111216;color:#fff}
 #copyChallenge{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px;font-size:14px;font-weight:700;flex:none}
 #copyChallenge svg{width:18px;height:18px}
@@ -951,3 +965,25 @@ body:not([data-screen="menu"]) #graphics{display:none}
   #challengePrompt{font-size:11px}
   #start:has(#challengePrompt:not([hidden])){padding-block:5px;width:max(200px,51vh)}
 }
+
+#start>span{min-width:0}
+#start svg{flex:none}
+#scoreLabel.goal{text-transform:none}
+@media (max-width:365px),(orientation:landscape) and (max-height:390px){
+  #copyChallenge{font-size:13px;gap:4px}
+  .alias-control label{width:36px}
+}
+
+.challenge-copy{container-type:inline-size}
+@container(max-width:325px){
+  #copyChallenge{min-width:52px}
+  #copyChallenge .copy-label{display:none}
+}
+#shareDialog.editing{
+  top:calc(var(--visible-top) + 4px);bottom:auto;height:calc(var(--visible-height) - 8px);
+  margin-block:0;--gap:6px;--inset:8px
+}
+#shareDialog.compactEdit{
+  grid-template:"hint" auto "preview" minmax(0,1fr) / minmax(0,1fr)
+}
+#shareDialog.compactEdit :is(.share-heading,.formats,.share-actions){display:none}
