@@ -106,6 +106,7 @@ async function start(){
   }
   function choose(view){
     mark(view)
+    updateLink()
     const from=new T.Spherical().setFromVector3(camera.position.clone().sub(controls.target))
     const to=toPolar(view)
     to.radius=radius(view)
@@ -167,12 +168,15 @@ async function start(){
   function updateLink(){
     const url=new URL(location.href)
     url.searchParams.set('fahrzeug',picker.value)
+    if(active==='side')url.searchParams.set('ansicht','seite')
+    else url.searchParams.delete('ansicht')
     if(truck)url.searchParams.set('zugmaschine',cabPicker.value)
     else url.searchParams.delete('zugmaschine')
     history.replaceState(null,'',url)
   }
   const search=new URLSearchParams(location.search)
   const key=search.get('fahrzeug')
+  if(search.get('ansicht')==='seite')active='side'
   // Use each trailer's default until a tractor is selected explicitly.
   let preferred=freightStyles.includes(key)&&Object.hasOwn(cabNames,search.get('zugmaschine'))
     ?search.get('zugmaschine'):null

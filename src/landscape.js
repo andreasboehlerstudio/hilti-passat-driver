@@ -295,13 +295,56 @@ export function cityApproach(scene,profile={}) {
   }
 }
 
+// The same formwork scale on the gantry footings, the bridge deck and
+// the piers, even though all are differently scaled instances of one cube.
+function shutteredConcrete(){
+  const mat=new T.MeshStandardMaterial({color:0xb5b0a7,roughness:.89})
+  const grid=128
+  const pixels=new Uint8Array(grid*grid)
+  let seed=873
+  for(let i=0;i<pixels.length;i++)pixels[i]=(seed=Math.imul(seed,1664525)+1013904223>>>0)>>>24
+  const map=new T.DataTexture(pixels,grid,grid,T.RedFormat)
+  map.wrapS=map.wrapT=T.RepeatWrapping
+  map.magFilter=T.LinearFilter
+  map.minFilter=T.LinearMipmapLinearFilter
+  map.generateMipmaps=true
+  map.needsUpdate=true
+  mat.onBeforeCompile=shader=>{
+    shader.uniforms.concreteNoise={value:map}
+    shader.vertexShader='varying vec3 formwork;\n'+shader.vertexShader.replace('#include <begin_vertex>',`
+      #include <begin_vertex>
+      vec3 site=(instanceMatrix*vec4(position,1.)).xyz;
+      formwork=vec3(abs(normal.x)>.5?site.z:site.x,abs(normal.y)>.5?site.z:site.y,site.y);
+    `)
+    shader.fragmentShader='uniform sampler2D concreteNoise;varying vec3 formwork;\n'+shader.fragmentShader.replace('#include <color_fragment>',`
+      #include <color_fragment>
+      vec2 wall=formwork.xy;
+      float rain=texture2D(concreteNoise,wall*vec2(.042,.0014)).r;
+      float gravel=texture2D(concreteNoise,wall*.26).r;
+      float cloud=texture2D(concreteNoise,wall*.007).r;
+      vec2 panel=wall/vec2(2.4,1.2)+.5;
+      vec2 joint=abs(fract(panel)-.5);
+      vec2 aa=fwidth(panel);
+      vec2 seam=1.-smoothstep(vec2(.003,.006),vec2(.007,.012)+aa*.6,joint);
+      float detail=1.-smoothstep(.016,.14,max(aa.x,aa.y));
+      float holes=1.-smoothstep(.017,.029,length((joint-.25)*vec2(2.,1.)));
+      float age=.51+.22*rain+.19*gravel+.28*cloud;
+      age*=1.-detail*(.30*max(seam.x,seam.y)+.72*holes);
+      float footing=smoothstep(.03,1.63,formwork.z+.36*cloud);
+      float overhang=smoothstep(4.34,5.74,formwork.z)*(1.-smoothstep(5.74,6.65,formwork.z));
+      diffuseColor.rgb*=age*(.46+.54*footing)*(1.-.56*overhang);
+    `)
+  }
+  return mat
+}
+
 function gantries(scene,profile) {
   const sign=directionSign()
   const city=cityApproach(scene,profile)
   let lastIndex=-1
   const group = new T.Group()
   const steel=new T.MeshStandardMaterial({color:0x898783,roughness:.65,metalness:.6})
-  const concrete=new T.MeshStandardMaterial({color:0x928c81})
+  const concrete=shutteredConcrete()
   const soffit=new T.MeshStandardMaterial({color:0x494741,roughness:.92})
   const cube=new T.BoxGeometry()
   function beam(parent,x,y,z,w,h,d,mat=steel){
@@ -313,10 +356,20 @@ function gantries(scene,profile) {
   }
   for(const x of [-3.23,13.2]) {
     beam(group,x,3.8,0,.32,7.6,.47)
-    beam(group,x,.46,0,.68,.92,.78,concrete)
+    beam(group,x,.40,0,.68,1.04,.78,concrete)
+    beam(group,x,.96,0,.55,.09,.69)
+    beam(group,x,6.85,0,.48,.41,.76)
+    const dir=x<0?1:-1
+    beam(group,x+.62*dir,6.46,0,.13,1.59,.23).rotation.z=-dir*.88
   }
   beam(group,5,7.15,0,16.9,.45,.65)
   beam(group,5,8,0,16.9,.08,.08)
+  beam(group,5,7.44,-.13,16.94,.09,.91)
+  beam(group,3.75,7.06,.24,11.44,2.50,.14)
+  for(const x of [-1.6,3.75,9.1]){
+    beam(group,x,5.8,.51,.069,.076,.62)
+    beam(group,x,5.84,.77,.56,.14,.21)
+  }
   for(let x=-3.2;x<=13.45;x+=1.36)beam(group,x,7.65,0,.045,.8,.046)
   const face=new T.MeshBasicMaterial({map:sign.texture})
   beam(group,3.75,7.06,.372,11.25,2.34,.12,face)
@@ -326,12 +379,27 @@ function gantries(scene,profile) {
   beam(bridge,-3,6.43,5.03,98,.1,.12,soffit)
   beam(bridge,-3,7.22,5.05,98,.064,.13,soffit)
   for(const z of [-3.88,-1.24,1.24,3.88])beam(bridge,-3,6.05,z,98,.62,.86,soffit)
-  for(const x of [-26,-3.22,18])beam(bridge,x,5.46,0,1.85,.61,9.3,concrete)
+  for(const x of [-26,-3.25,18]){
+    // Two recessed uprights instead of a solid wall in the central reserve.
+    beam(bridge,x,5.36,0,1.67,.66,9.25,concrete)
+    beam(bridge,x,.21,0,1.03,.86,8.52,concrete)
+    for(const z of [-2.32,2.32]){
+      beam(bridge,x,2.78,z,.87,4.59,2.35,concrete)
+      beam(bridge,x,4.89,z,1.16,.33,2.86,concrete)
+      beam(bridge,x,.73,z,.94,.18,2.46,soffit)
+      if(!profile.compact){
+        for(const xEdge of [-.424,.424])beam(bridge,x+xEdge,2.82,z,.08,4.14,.28,soffit)
+      }
+    }
+    for(const z of [-3.88,-1.24,1.24,3.88])beam(bridge,x,5.71,z,1.13,.14,1.09,soffit)
+  }
   for(let x=-30;x<32;x+=7)beam(bridge,x,6.8,5.016,.031,.78,.032,soffit)
   beam(bridge,-3,7.35,5,98,.32,.3)
   for(const y of [7.73,8.05,8.37])beam(bridge,-3,y,5,98,.09,.08)
-  for(const x of [-26,-3.22,18])beam(bridge,x,2.85,0,1.14,6,8,concrete)
   for(let x=-34;x<34;x+=2.6)beam(bridge,x,7.89,5,.075,1.1,.08)
+  beam(bridge,-3,7.49,-4.88,98,.24,.25)
+  beam(bridge,-3,8.32,-4.88,98,.09,.08)
+  for(let x=-34;x<34;x+=3.8)beam(bridge,x,7.9,-4.88,.085,.94,.1)
   // Static parts can share a draw, including all of the railings.
   for(const parent of [bridge,group]){
     for(const material of [steel,concrete,soffit]){

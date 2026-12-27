@@ -17,7 +17,12 @@ export function studioLight(renderer,scene,car){
   softbox(0,-6,0,40,40,.16,0xd7dfea)
   softbox(-4,3,0,11,1.8,5.6,0xf7fbff)
   softbox(4,3.8,0,14,1.1,3.2,0xe9f3ff)
-  softbox(6,.94,0,11,.49,2.4)
+  // Low bounce cards pick up door scallops and the rear haunch in profile.
+  softbox(6,1.22,0,12,.64,2.4)
+  softbox(6,.14,-1.85,7,.35,1.66,0xe5edff)
+  softbox(6,-1.15,1.12,12,.74,.96,0xffeee0)
+  softbox(-6,-.24,2.31,9,.61,1.26,0xe8f1ff)
+  softbox(5.6,.18,4,1.31,4.6,1.4,0xfff3dd)
   softbox(-3,1,-7,.88,6,2.4)
   softbox(3,3,-7,7,1.8,.85,0xfffaff)
   softbox(-3,2,7,1.2,8,3.3,0xffead3)
@@ -67,9 +72,9 @@ export function studioLight(renderer,scene,car){
     s.position.set(x,0,z)
     shadows.add(s)
   }
-  contact(-.12,.18,2.3,4.82,24,.57)
-  contact(0,0,1.74,4.06,5,.94)
-  contact(0,0,1.93,4.46,12,.87)
+  contact(-.12,.17,2.11,4.74,28,.53)
+  contact(0,0,1.52,4.02,8,.95)
+  contact(0,0,1.79,4.39,17,.82)
   const pads=shadows.children.length
   for(const x of [-.8,.8])for(const axle of car?.userData.passat?.hubs??[]){
     const z=axle.position.z

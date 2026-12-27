@@ -24,7 +24,7 @@ function finishFor(hex,mid=false,cab=false){
   if(!pool.has(hex)){
     const mat=new THREE.MeshStandardMaterial({
       color:hex,side:THREE.DoubleSide,vertexColors:true,
-      metalness:mid?.22:.396,roughness:mid?.39:.201,envMapIntensity:mid?1:.91,
+      metalness:mid?.22:.358,roughness:mid?.39:.237,envMapIntensity:mid?1:.98,
     })
     if(mid||cab)mat.onBeforeCompile=shader=>{
       shader.vertexShader='varying float painted;\n'+shader.vertexShader.replace(
@@ -190,13 +190,18 @@ class Batch {
       // and the upper reflection line continuous through the wheel opening.
       if (arch) {
         const rise = Math.min(arch, high - 0.042);
-        const outer = w + 0.012;
+        // Keep the stamped shoulder at its original height through the
+        // lower sections of the arch, then blend it over the tyre. Using
+        // the same lift for all facets made the beltline dip twice.
+        const flange=[w-.078,w+.007,w+.015,w+.012,w+.002,w-.004]
+        const levels=[0,.031,.083,.162,.291,.424]
         for (let k = 0; k < 6; k++) {
-          const y = Math.max(right[k][1], rise + (high - rise) * [0, .05, .14, .26, .49, .63][k]);
-          right[k] = [outer - [0.09, 0.008, 0, 0.006, 0.011, 0.016][k], y, z];
+          const y = Math.max(right[k][1], rise + (high - rise) * levels[k]);
+          const u = k<3?1:THREE.MathUtils.smoothstep(y-right[k][1],0,.107);
+          right[k] = [THREE.MathUtils.lerp(right[k][0],flange[k],u), y, z];
         }
-        right[6][1] = Math.max(right[6][1], rise + (high - rise) * 0.75);
-        right[7][1] = Math.max(right[7][1], rise + (high - rise) * 0.87);
+        right[6][1] = Math.max(right[6][1], rise + (high - rise) * 0.68);
+        right[7][1] = Math.max(right[7][1], rise + (high - rise) * 0.84);
       }
       const profile = reduced ? [right[0], right[4], right[7]] : right;
       return [...profile.map(([x, y]) => [-x, y, z]), ...profile.reverse()];
@@ -292,6 +297,12 @@ function fenders({ paint, matte }, stations, front, rear, cladding = false) {
     contour.push(section(center + span));
     shell = shell.filter(s => Math.abs(s[0] - center) > span).concat(contour).sort((a, b) => a[0] - b[0]);
     for (const side of sides) {
+      // Inboard liner blocks daylight through the arch when looking along
+      // the doors, while the actual wheel keeps its own turning axle.
+      matte.grid(black,contour.length-1,1,(u,v,i)=>{
+        const [z,w,low,,,cut]=contour[i]
+        return [side*(w-.139),v?(cut??low):low-.007,z]
+      },side>0)
       let last;
       for (const [z, w, low, , , cut] of contour) {
         const y = cut ?? low;
@@ -339,34 +350,77 @@ function wheelPair({ matte, shiny, style, compact }, z, outside, radius, width, 
   const tau=Math.PI*2
   for(const side of sides){
     const point=(r,a,d)=>[side*(outside+d),radius*(1+r*Math.cos(a)),z+radius*r*Math.sin(a)]
+    // Wrap the angular index instead of duplicating a lighting seam.
+    // Disc centres use a single fan vertex, keeping the mobile rim budget
+    // low enough for a rolled edge and a genuinely recessed brake assembly.
     function ring(batch,tint,profile,count=n){
-      batch.grid(tint,count,profile.length-1,(u,v,i,j)=>point(profile[j][0],u*tau,profile[j][1]),side>0)
+      const base=batch.positions.length/3, c=new THREE.Color(tint)
+      let previous=base
+      for(const [j,[r,d,k=1]] of profile.entries()){
+        const first=batch.positions.length/3
+        for(let i=0;i<(r?count:1);i++){
+          const a=i*tau/count
+          batch.positions.push(...point(r,a,d))
+          const shade=batch===matte?k*(.97-.55*Math.max(0,r*Math.cos(a))**2):k
+          batch.colors.push(c.r*shade,c.g*shade,c.b*shade)
+          if(!j)continue
+          const next=(i+1)%count,p=first+i,q=first+next
+          if(profile[j-1][0]===0){
+            if(side>0)batch.indices.push(previous,p,q)
+            else batch.indices.push(previous,q,p)
+          }else{
+            const a0=previous+i,b0=previous+next
+            if(side>0)batch.indices.push(a0,p,b0,p,q,b0)
+            else batch.indices.push(a0,b0,p,p,b0,q)
+          }
+        }
+        previous=first
+      }
     }
     const bead=compact?[[.01,-width],[.92,-width],[1,-width+.034],[1,-.034],[.92,-.004],[rim,0]]:
       [[.015,-width],[.89,-width],[.984,-width+.021],[1,-width+.044],
        [1,-.045],[.98,-.015],[.936,-.003],[.865,0],[rim+.02,-.004],[rim,-.009]]
-    ring(matte,0x151619,bead)
+    ring(matte,open?0x202126:0x1e1f21,bead)
     if(!compact){
       ring(matte,0x292a2b,[[.856,.001],[.878,.001]])
       if(!open)for(const t of [.34,.53,.69])
         ring(matte,0x07080b,[[1.002,-width*t-.004],[1.002,-width*t+.004]])
     }
-    ring(shiny,0x191b21,[[0,-.013],[rim,-.013],[rim,.005]])
-    ring(shiny,open||rugged?0x383c46:0xc2c9cf,[[rim-.041,.001],[rim-.027,.011],[rim,.006]])
+    ring(shiny,0x181b1f,[[0,-.038],[rim,-.038],[rim,.005]])
+    ring(shiny,open||rugged?0x454954:0xb6bfc8,[[rim-.047,-.009,.42],[rim-.027,.011,1.3],[rim,.006,.79]])
     const disc=rim-.134
     if(!steel&&!open){
-      ring(shiny,0x73767a,[[.12,-.009],[disc,-.009]])
-      if(!compact)ring(shiny,0x46494f,[[disc-.035,-.007],[disc-.019,-.007]])
-      matte.box(sport||style==='hatch'?0xf2331d:0x434a50,side*(outside-.003),radius,z+.39*radius,.008,.42*radius,.176*radius)
+      ring(shiny,0x596068,[[.12,-.031,.22],[disc,-.031,.89]])
+      if(!compact){
+        ring(shiny,0x272d33,[[disc-.036,-.029],[disc-.019,-.029]])
+        ring(shiny,0x272d33,[[.16,-.023],[.24,-.023]])
+      }
+      const brake=sport||style==='hatch'?0xf2331d:0x464e57
+      matte.box(brake,side*(outside-.019),radius,z+.39*radius,.018,.42*radius,.176*radius)
+      if(!compact)matte.box(0x282b30,side*(outside-.009),radius,z+.39*radius,.005,.14*radius,.09*radius)
     }
     const start=shiny.positions.length/3
     function circle(r,a,size,d,tint,k=6){
       const [x,y,z0]=point(r,a,d)
-      shiny.grid(tint,k,1,(u,v)=>[x,y+size*radius*v*Math.cos(u*tau),z0+size*radius*v*Math.sin(u*tau)],side>0)
+      const base=shiny.positions.length/3,c=new THREE.Color(tint)
+      shiny.positions.push(x,y,z0)
+      shiny.colors.push(c.r,c.g,c.b)
+      for(let j=0;j<k;j++){
+        const theta=j*tau/k,b=base+1+j,e=base+1+(j+1)%k
+        shiny.positions.push(x,y+size*radius*Math.cos(theta),z0+size*radius*Math.sin(theta))
+        shiny.colors.push(c.r,c.g,c.b)
+        if(side>0)shiny.indices.push(base,b,e)
+        else shiny.indices.push(base,e,b)
+      }
     }
     if(open){
-      ring(shiny,0x262b31,[[.03,.013],[.48,.007],[rim-.038,.001]])
+      ring(shiny,0x262b31,[[.03,.013,.24],[.48,.007,1.2],[rim-.038,.001,.57]])
       ring(shiny,0xffd21e,[[.777,.004],[.808,.004]])
+      // Segmented compound markings rotate with the race tyres.
+      for(const a of [0,Math.PI]){
+        shiny.grid(0xf7cd37,8,1,(u,v)=>point(.838+.07*v,a+u*.815,.004),side>0)
+        shiny.grid(0xffe379,3,1,(u,v)=>point(.838+.07*v,a+.87+u*.19,.004),side>0)
+      }
       for(let i=0;i<8;i++){
         const a=i*tau/8
         shiny.quad(0x454954,point(.3,a,.012),point(.62,a+.14,.006),point(.62,a+.23,.006),point(.3,a+.18,.012))
@@ -391,13 +445,18 @@ function wheelPair({ matte, shiny, style, compact }, z, outside, radius, width, 
         if(!compact)circle(rim-.064,a+.25,.023,.019,0xc0c3c6)
       }
     }else if(steel){
-      ring(shiny,0x8e969d,[[.10,.014],[.245,.018],[.37,-.001],[rim-.054,.002]])
-      ring(shiny,0xc0c7ca,[[.194,.021],[.255,.02]])
+      ring(shiny,0xa6aeb4,[[.10,.014,.71],[.245,.018,1.04],[.37,-.001,.38],[rim-.054,.002,1.1]])
+      ring(shiny,0xc0c7ca,[[.194,.021,.53],[.255,.02]])
+      if(!compact)ring(shiny,0x353943,[[rim-.097,.005],[rim-.076,.006]])
       const vents=truck?10:12
-      for(let i=0;i<vents;i++)circle(.415,tau*i/vents,.073,.005,0x11151c,compact?5:9)
+      for(let i=0;i<vents;i++){
+        const a=tau*i/vents
+        if(!compact)circle(.435,a,.075,.005,0xc7cdd3,8)
+        circle(.418,a,.071,.006,0x11151c,compact?5:8)
+      }
     }else{
       const count=sport?7:style==='suv'?6:style==='hatch'?8:5
-      const color=sport?0x8c939b:style==='wagon'?0xcbcdd3:style==='hatch'?0x50565c:0xe6e7ea
+      const color=sport?0x818994:style==='wagon'?0xaab3bd:style==='hatch'?0x73777b:0xc1c7ce
       for(let i=0;i<count;i++){
         const a=i*tau/count
         const flare=style==='wagon'?.168:style==='suv'?.073:sport?.126:.115
@@ -408,19 +467,26 @@ function wheelPair({ matte, shiny, style, compact }, z, outside, radius, width, 
           const root=a+sign*.085
           const l=point(.099,root-.19,.021), r=point(.099,root+.19,.021)
           const b=point(rim-.02,tip-w,.006), c=point(rim-.02,tip+w,.006)
-          shiny.quad(color,l,b,c,r)
-          shiny.quad(0x404550,r,c,point(rim-.027,tip+w+.058,.002),point(.135,root+.26,.007))
+          // A raised centre facet catches a moving edge of light. Black
+          // returns continue underneath the face, ahead of the brake disc.
+          const hub=point(.123,root,.024),crest=point(rim-.019,tip,.012)
+          shiny.quad(color,l,b,crest,hub)
+          shiny.quad(style==='hatch'?0x353a43:0x707982,hub,crest,c,r)
+          shiny.quad(0x333941,r,c,point(rim-.028,tip+w+.026,-.012),point(.135,root+.225,-.007))
           if(!compact){
-            shiny.quad(0x343b44,l,b,point(rim-.03,tip-w-.048,-.006),point(.13,root-.17,-.007))
-            shiny.quad(0xf4f5f6,l,b,point(rim-.022,tip-w*.53,.007),point(.135,root-.12,.022))
+            shiny.quad(0x343b44,l,b,point(rim-.03,tip-w-.026,-.012),point(.13,root-.197,-.007))
+            shiny.quad(0xe4e9ef,l,b,point(rim-.022,tip-w*.66,.009),point(.135,root-.12,.023))
           }
         }
       }
     }
-    ring(shiny,0x545962,[[0,.023],[.152,.022],[.178,.008]],compact?10:18)
+    ring(shiny,0x656e78,[[0,.023,.34],[.152,.022,1.12],[.178,.008,.31]],compact?10:18)
     circle(0,0,.098,.024,0x141820,compact?8:16)
     circle(0,0,.05,.025,open?0xc62122:0x939ba5,8)
     if(!compact&&!open){
+      if(sport||style==='hatch'){
+        for(let j=0;j<24;j++)circle(disc-.089,j*tau/24,.017,-.028,0x191c20,4)
+      }
       const bolts=truck?10:5
       for(let b=0;b<bolts;b++)circle(truck?.214:.122,b*tau/bolts,.022,.025,truck?0xe1e4e6:0x13181f)
     }
@@ -688,7 +754,11 @@ function formula(parts) {
   paint.grid(white,n,2,(u,v)=>mouth(u,1.085+.071*v,.341+.063*v*v))
   for(const s of sides){
     // Engine cover flash and sculpted cooling vents
-    const spine=(v,w)=>[s*(.229-.078*v+.007*w),.907-v*.408-.058*w,.684+1.071*v]
+    const spine=(v,w)=>{
+      const z=.684+.912*v
+      const width=z<1.14?.238-.027*(z-.621)/.519:.211-.075*(z-1.14)/.844
+      return [s*(width+.002),.905-v*.319-(.058-.025*v)*w,z]
+    }
     matte.grid(carbon, 6, 1, spine)
     shiny.grid(gold, 6, 1, (u,v)=>spine(u,1+.28*v))
     if(!compact)for(let i=0;i<5;i++){
@@ -746,8 +816,16 @@ function formula(parts) {
     matte.grid(black,n,1,(u,v)=>pod(u*2*Math.PI,0,v))
     matte.grid(carbon,n,1,(u,v)=>pod(u*2*Math.PI,6,v))
     shiny.grid(gold,n,1,(u,v)=>pod(u*2*Math.PI,0,.916+.084*v))
-    matte.grid(carbon,4,6,(u,v,i,j)=>pod(.45-.75*v-.09*j,j,1.028))
-    shiny.grid(gold,1,6,(u,v,i,j)=>pod(.56-.098*v-.09*j,j,1.035))
+    // Sample the sidepod at the exact triangulation of its parent surface,
+    // including the angular seam. The livery no longer sinks into the pod.
+    const wrap=(a,j)=>{
+      const t=(a+2*Math.PI)*n/(Math.PI*2),i=Math.floor(t)
+      const p=pod(i*Math.PI*2/n,j,1.012),q=pod((i+1)*Math.PI*2/n,j,1.012)
+      return p.map((c,k)=>THREE.MathUtils.lerp(c,q[k],t-i))
+    }
+    matte.grid(carbon,5,6,(u,v,i,j)=>wrap(.37-.81*u-.044*j,j))
+    shiny.grid(gold,1,6,(u,v,i,j)=>wrap(.546-.157*u-.044*j,j))
+    shiny.grid(gold,1,6,(u,v,i,j)=>wrap(-.49-.094*u-.044*j,j))
     matte.path(black,[[.561*side,.128,-1.19],[.822*side,.14,-.783],[.824*side,.142,.713],[.582*side,.162,1.365]],.023)
     for (let i=0;i<(compact?3:6);i++){
       matte.box(charcoal,side*.54,.588-i*.014,-.156+i*.072,.203,.012,.032,.194)
@@ -768,7 +846,7 @@ function formula(parts) {
       mark(.492,.411,.072,.37,.159)
     }
     endPlate(.953,.088,-2.642,.259,.46,.075)
-    endPlate(.59,.536,2.205,.466,.481,.006)
+    endPlate(.602,.536,2.205,.466,.481,.006)
     matte.box(black,side*.584,.769,2.662,.046,.428,.059)
     if(!compact)for(let j=0;j<3;j++){
       matte.rod(carbon,[side*(.35+.19*j),.11,-2.54],[side*(.35+.19*j),.282,-2.26],.009)
@@ -792,12 +870,60 @@ const tools = {wheelPair, plate, headlightGlow, rearSignal,fenders}
 // per quality tier, as are the six chassis / trailer sets. Only the small
 // light strip needs a new buffer per pairing. Keep the three opaque draws.
 const tractors=new Map(), trailers=new Map()
+// Bake sky tint and tyre/rocker occlusion into the cached vertex colours,
+// rather than sampling extra textures in every fragment or adding AO quads.
+// Work on the separate streams before the cab's mixed paint mask is encoded.
+function shadeVehicle({paint,matte,shiny,style,cab}){
+  const truck=!!cab||freightStyles.includes(style)
+  const open=style==='formula'
+  const high=vanStyles.includes(style)||outdoorStyles.includes(style)
+  const skirt=truck?1.31:open?.48:high?.89:.74
+  const sill=truck?1.98:open?.54:style==='sport'?.81:style==='coupe'?.91:high||style==='suv'?1.105:.975
+  const glassHeight=truck?.88:open?.26:style==='sport'?.32:high?.76:style==='suv'?.55:.405
+  for(const batch of [paint,matte,shiny]){
+    if(!batch)continue
+    const {colors,positions}=batch
+    for(let i=0;i<positions.length;i+=3){
+      const x=Math.abs(positions[i]), y=positions[i+1], z=positions[i+2]
+      const r=colors[i],g=colors[i+1],b=colors[i+2]
+      if(batch===shiny&&y>sill-.092&&b>.016&&b<.05&&g>r*1.52&&b>r*2){
+        // Laminate is darker at the rubber joint. Graduated blue toward
+        // the roof leaves enough range for the moving reflected treeline.
+        const level=THREE.MathUtils.smoothstep(y,sill-.022,glassHeight+sill)
+        const tint=(.34+1.63*level)*(truck||z<.1?1.11:.88)
+        colors[i]=r*tint+.008*level
+        colors[i+1]=g*tint+.007*level
+        colors[i+2]=b*tint+.004*level
+        continue
+      }
+      const foot=THREE.MathUtils.smoothstep(y,0,skirt)
+      let factor=.53+.47*foot
+      if(batch===paint){
+        const edge=THREE.MathUtils.smoothstep(x,.42,truck?1.17:.86)
+        const shoulder=THREE.MathUtils.smoothstep(y,sill*.68,sill*.97)
+        factor*=1+edge*(.11*shoulder-.105*(1-shoulder))
+      }else if(batch===shiny&&y<skirt){
+        // Wheel faces rotate. Keep their lighting in the view-dependent
+        // material so a highlight doesn't orbit along with each spoke.
+        continue
+      }else if(truck&&y>=1.15&&!cab){
+        // Keep lettering and backing panels in the same light.
+        factor*=.79+.21*THREE.MathUtils.smoothstep(y,1.15,3.8)
+      }
+      colors[i]=r*factor
+      colors[i+1]=g*factor
+      colors[i+2]=b*factor
+    }
+  }
+}
+
 function truckModel(style,compact,cab){
   const suffix=compact?'-compact':''
   const front=cab+suffix, back=style+suffix
   if(!tractors.has(front)){
     const paint=new Batch(), matte=new Batch(), shiny=new Batch(), lights=new Batch()
     tractor({paint,matte,shiny,lights,compact,cab},tools)
+    shadeVehicle({paint,matte,shiny,cab})
     const shell=new Batch()
     shell.include(paint,paintTag)
     shell.include(matte)
@@ -807,6 +933,7 @@ function truckModel(style,compact,cab){
   if(!trailers.has(back)){
     const matte=new Batch(), shiny=new Batch(), lights=new Batch(), indicator=new Batch()
     semi({style,variant:freightStyles.indexOf(style),compact,matte,shiny,lights,indicator},tools)
+    shadeVehicle({matte,shiny,style})
     trailers.set(back,{matte:matte.finish(),shiny:shiny.finish(),indicator:indicator.finish(),lights})
   }
   const tractorModel=tractors.get(front), trailer=trailers.get(back)
@@ -830,6 +957,7 @@ function buildModel(style, compact, cab) {
     if(style==='courier'||style==='service')vanGraphics(parts.matte,style,false)
   }
   else roadCar(parts, style === 'sport', style === 'wagon', tools);
+  shadeVehicle(parts)
   return {
     paint: parts.paint.finish(), matte: parts.matte.finish(), shiny: parts.shiny.finish(),
     lights: parts.lights.finish(), indicator: parts.indicator.finish(),

@@ -220,25 +220,30 @@ function glassArtwork() {
 // radiused cut-outs, a painted return and a dark inner liner at both axles.
 const wheelGap = .377, outerArch = .421
 const frontJoint = -1.965, rearJoint = 1.868
-const belt = z => .861 + z * .05
+// The lower facet climbs towards the rear wheel. Sampling at the actual
+// crease heights preserves a long unbroken reflection across both doors.
+const waist = z => .866 + z * .055 - .028*smoothstep(z,.81,1.79)
+const rocker = z => .352 + .047*z
 const topEdge = z => .99 - .135 * Math.max(0, (-.985-z)/1.106) ** 1.65
-const archHeight = (d,r) => .343 + Math.sqrt(Math.max(0,r*r - d*d))
 const profileWidth = (z,y) => {
-  const high = belt(z), top=topEdge(z)
-  const t = smoothstep(y, .215,.38)
-  const strength = smoothstep(z,-1.89,-1.31)*(1-smoothstep(z,1.35,1.945))
-  const pinch = .035*strength*(1-smoothstep(y,.413,.682))
-  const cut = smoothstep(y,high-.053,high-.003)*(1-smoothstep(y,high+.008,high+.029))
-  const crownLine = .908+.008*sin((y-.51)*5) + .008*cut
-  const sill = .868 + .022*smoothstep(y,.192,.25) - .012*smoothstep(y,.274,.32)
-  let x = lerp(sill,crownLine-pinch,t)
-  const shoulder = Math.min(high+.017,top-.037)
-  const topWidth = .846 + .054 * Math.max(0,(-.985-z)/1.07)
+  const high=waist(z), top=topEdge(z), crease=rocker(z)
+  const strength=smoothstep(z,-1.69,-1.03)*(1-smoothstep(z,.69,1.53))
+  const lower=.854+.041*smoothstep(y,.185,.241)
+  // Fold the sill back in, then roll the middle of the door gently out.
+  const roll=.888+.012*smoothstep(y,.25,crease)-.017*smoothstep(y,crease,crease+.139)
+  const bulge=.022*smoothstep(y,crease+.048,high-.084)
+  const cut=.013*smoothstep(y,high-.036,high-.002)*(1-smoothstep(y,high+.003,high+.029))
+  const crown=.91+.004*sin((y-.45)*5)
+  let x=lerp(lower,lerp(crown,roll+bulge+.008*sin((z+1.23)*1.48),strength)+cut,smoothstep(y,.228,.296))
+  const shoulder=Math.min(high+.017,top-.037)
+  const topWidth=.846+.054*Math.max(0,(-.985-z)/1.07)
   x=lerp(x,topWidth,smoothstep(y,shoulder,top))
   const dz=Math.min(abs(z-wheels[0]),abs(z-wheels[1]))
   const radius=Math.hypot(dz,Math.max(0,y-.343))
-  return lerp(x,.931-.013*Math.max(0,(.342-y)/.15),1-smoothstep(radius,.414,.566))
+  const flare=.916+.015*smoothstep(y,.186,.33)-.005*smoothstep(radius,.414,.498)
+  return lerp(x,flare,1-smoothstep(radius,.414,.606))
 }
+
 const flankPoint = (side,z,y,out=0) => [side*(profileWidth(z,y)+out),y,z]
 
 // The entire front shares this skin, including the projector beds and
@@ -324,8 +329,8 @@ function bodywork(add, mat, compact) {
     // wheel openings by angle to keep the ends vertical on mobile.
     const columns=[]
     function column(z,bottom){
-      const h=belt(z), top=topEdge(z)
-      const rows=[.19,.209,.242,.265,.279,.303,.329,.36,.404,.5,.61,.695,h-.068,h-.042,h-.016,h-.003,h+.009,h+.023,(h+top)*.5,top-.011,top]
+      const h=waist(z), top=topEdge(z), k=rocker(z)
+      const rows=[.19,.207,.232,.245,.267,k-.018,k-.004,k+.004,k+.031,k+.139,.601,h-.094,h-.042,h-.016,h-.003,h+.007,h+.026,lerp(h,top,.54),top-.011,top]
       const prev=columns.at(-1)
       if(prev&&prev.z===z&&prev.bottom===bottom)return
       let level=bottom
@@ -355,11 +360,11 @@ function bodywork(add, mat, compact) {
       }
       add(paint,surface(n+2,3,(u,v,i,j)=>{
         const [z,y]=arc(i,[wheelGap,wheelGap+.007,outerArch-.008,outerArch][j])
-        return at(z,y,[-.006,.002,.001,0][j])
+        return at(z,y,[-.008,.003,.0015,0][j])
       }))
       add(trim,surface(n+2,2,(u,v,i,j)=>{
         const [z,y]=arc(i,wheelGap-.004*v)
-        return [side*[profileWidth(z,y)-.006,.893,.636][j],y,z]
+        return [side*[profileWidth(z,y)-.008,.893,.636][j],y,z]
       }))
       add(black,surface(n+2,1,(u,v,i)=>{
         const [z,y]=arc(i,wheelGap)
@@ -395,29 +400,60 @@ function bodywork(add, mat, compact) {
         return [side*lerp(.637,profileWidth(z,.19),v),.188+.002*v,z]
       }))
     }
-    const sillStart=wheels[0]+outerArch, sillEnd=wheels[1]-outerArch
-    add(trim,surface(20,3,(u,v)=>at(lerp(sillStart,sillEnd,u),.19+v*.051,.007)))
-    add(chrome,surface(20,1,(u,v)=>at(lerp(sillStart,sillEnd,u),.241+.01*v+.014*u,.008)))
-    const seam = points=>{
+    // The lip returns into both arch edges. Flush ribbons follow the door
+    // stamping more closely than tiny tubular meshes and need fewer vertices.
+    const sillStart=wheels[0]+wheelGap, sillEnd=wheels[1]-wheelGap
+    add(trim,surface(42,4,(u,v)=>at(lerp(sillStart,sillEnd,u),.188+v*.041,.010)))
+    add(chrome,surface(24,1,(u,v)=>at(lerp(sillStart,sillEnd,u),.232+.010*v+.01*u,.01)))
+    function seam(points,n=compact?27:52,width=.005){
       const path=new THREE.CatmullRomCurve3(points.map(([z,y])=>new THREE.Vector3(z,y,0)))
-      const p=path.getPoints(compact?18:32).map(({x:z,y})=>at(z,y,.0045))
-      add(black,wire(p,.0024,true,4))
+      const p=path.getPoints(n)
+      add(black,surface(n,1,(u,v,i)=>{
+        const a=p[Math.max(i-1,0)],b=p[Math.min(i+1,n)]
+        const d=(v-.5)*width/Math.hypot(b.x-a.x,b.y-a.y)
+        return at(p[i].x-d*(b.y-a.y),p[i].y+d*(b.x-a.x),.0042)
+      }))
     }
-    seam([[-1.057,.267],[-1.083,.388],[-1.085,.652],[-1.068,.838],[-1.033,.936],[-.985,.99]])
-    seam([[-.082,.264],[-.091,.399],[-.10,.639],[-.084,.853],[-.065,.935],[-.047,.99]])
-    seam([[.414,.272],[.572,.322],[.665,.482],[.822,.69],[.947,.865],[.94,.94],[.898,.99]])
-    seam([[-1.054,.267],[-.61,.268],[-.079,.267],[.414,.272]])
-    for (const z of [-.254,.739]){
-      const y=belt(z)+.002
-      const x=profileWidth(z,y)
-      add(black,oval(side*(x+.002),y-.003,z,.01,.03,.106))
-      add(paint,oval(side*(x+.013),y+.008,z,.023,.019,.106))
-      if(!compact)add(chrome,wire(span(5,u=>[side*(x+.034-.008*(2*u-1)**2),y+.012,z+(u-.5)*.167]),.003))
+    seam([[-1.038,.255],[-1.061,.308],[-1.077,.515],[-1.074,.744],[-1.054,.90],[-.985,.99]])
+    seam([[.09,.269],[.081,.383],[.068,.616],[.077,.79],[.107,.911],[.132,.99]])
+    seam([[.612,.281],[.766,.316],[.859,.414],[.97,.608],[1.113,.814],[1.167,.932],[1.166,.99]])
+    seam([[-1.04,.255],[-.574,.261],[.09,.269],[.613,.281]],24)
+    // Fuel door sits on the passenger quarter above the wheel opening.
+    if(side===1){
+      const z=1.51,y=.875
+      seam(span(24,u=>{
+        const c=cos(2*PI*u),s=sin(2*PI*u)
+        return [z+.093*Math.sign(c)*abs(c)**.47,y+.068*Math.sign(s)*abs(s)**.47+.005*c]
+      }),32,.0037)
     }
-    const livery = (material,z,width,height)=>add(material,surface(compact?12:20,6,(u,v)=>
-      at(z+side*(.5-u)*width,.634+(v-.5)*height,.008)))
-    livery(mat.logo,-.584,.836,.125)
-    livery(doorInfo,.319,.508,.139)
+    for (const z of [-.076,.956]){
+      const y=waist(z)
+      // Finger recess, lit lower return, and body-colour bridge handle.
+      add(black,surface(14,3,(u,v)=>{
+        const dz=(u-.5)*.242
+        const rise=(v-.5)*.075*sin(u*PI)**.44
+        return at(z+dz,y-.004+rise+.055*dz,.005)
+      }))
+      add(paint,surface(14,5,(u,v)=>{
+        const q=2*u-1, dz=q*.121
+        const h=Math.max(0,1-q**4)**.55
+        const phase=(v-.5)*PI
+        return at(z+dz,y+.005+.053*dz+.019*h*sin(phase),.006+h*(.013+.018*cos(phase)))
+      }))
+      add(chrome,surface(10,1,(u,v)=>{
+        const q=(u-.5)*1.57
+        return at(z+.121*q,y+.007+.006*q+.004*v,.007+.031*(1-q**4)**.55)
+      }))
+    }
+    // Place both decals on the rolled skin. Keep clear of the door cuts.
+    const livery = (material,z,width,height)=>add(material,surface(compact?12:20,6,(u,v)=>{
+      const s=z+side*(.5-u)*width
+      return at(s,.607+.028*s+(v-.5)*height,.0055)
+    }))
+    livery(mat.logo,-.496,.866,.15)
+    livery(doorInfo,.528,.535,.146)
+
+
     // Bonnet shut lines and matching front wings.
     add(trim,wire(span(14,t=>{
       const p=hood(.5+side*(.409+.049*t),t)
@@ -564,6 +600,43 @@ function frontGlassArtwork(){
   })
 }
 
+// A single small atlas supplies the shadowed interior behind all six panes.
+// The actual sky, moving trees and Fresnel highlights are shaded separately.
+function sideGlassArtwork(){
+  return texture(768,144,(ctx,w,h)=>{
+    const shade=ctx.createLinearGradient(0,0,0,h)
+    shade.addColorStop(0,'#1b2736')
+    shade.addColorStop(.38,'#435567')
+    shade.addColorStop(.86,'#4e6171')
+    shade.addColorStop(1,'#202a33')
+    ctx.fillStyle=shade
+    ctx.fillRect(0,0,w,h)
+    ctx.fillStyle='#21313e'
+    ctx.globalAlpha=.52
+    for(const x of [210,439]){
+      ctx.beginPath()
+      ctx.roundRect(x-4,56,35,33,12)
+      ctx.roundRect(x-9,94,58,79,20)
+      ctx.fill()
+      ctx.fillRect(x+11,79,4,22)
+    }
+    ctx.lineWidth=7
+    ctx.strokeStyle='#243341'
+    ctx.beginPath()
+    ctx.moveTo(74,132)
+    ctx.lineTo(99,95)
+    ctx.lineTo(109,97)
+    ctx.stroke()
+    ctx.globalAlpha=1
+    ctx.fillStyle='#162433'
+    ctx.fillRect(0,128,768,16)
+    ctx.fillStyle='#0a1422a8'
+    ctx.fillRect(304,0,464,h)
+    ctx.fillStyle='#0a1321ab'
+    ctx.fillRect(0,0,768,17)
+  })
+}
+
 function cabin(add, mat, compact) {
   const { paint, black, chrome, glass, stop } = mat
   // A single continuous greenhouse loft, with inset window borders and
@@ -575,8 +648,8 @@ function cabin(add, mat, compact) {
       2.287 - .404 * t + .033 * sin(t * PI) - crown(x) * lerp(1, .77, t)]
   }
   function sideWindow(side, u, t) {
-    const [x, y, z] = rearGlass(1, t)
-    return [side * x, y, lerp(z, -.985 + .654 * t, u)]
+    const p=rearGlass(1,t)
+    return edge(side,lerp(p[2],-.985+.654*t,u),t)
   }
   const windowCols = compact ? 20 : 32
   add(paint, surface(windowCols, 7, rearGlass))
@@ -599,38 +672,66 @@ function cabin(add, mat, compact) {
     return wind(lerp(margin,1-margin,u),t,.005)
   }))
   const edge=(side,z,t,out=0)=>{
-    const [x,y]=rearGlass(1,t)
-    return [side*(x+out),y,z]
+    const [x,y,back]=rearGlass(1,t)
+    const k=THREE.MathUtils.clamp((back-z)/(back+.985-.654*t),0,1)
+    return [side*(x+out+.018*sin(PI*k)*sin(PI*t)),y,z]
   }
-  const front=t=>-.911+.642*t+.076*t**10
-  const rear=t=>1.817-.439*t-.215*t**6-.211*(1-t)**6
-  const lineB=t=>-.052+.077*t
-  const lineC=t=>.764-.004*t
-  const lift=z=>.018+.113*smoothstep(z,-.63,1.88)+.092*smoothstep(z,1.22,1.72)
-  const point=(side,which,u,v,out)=>{
-    const interp=t=>lerp(which[0](t),which[1](t),u)
-    const t=lerp(lift(interp(.12)),.945,v)
-    return edge(side,interp(t),t,out)
-  }
+  // Constant-world UVs across three independent panes. The pillars remain
+  // exposed between them, and the rear quarter tapers to a rounded point.
+  const stations=[
+    // lower z / height, upper z / height, in metres and loft coordinates
+    [-.930,.021,-.930,.026],[-.888,.022,-.851,.146],
+    [-.747,.024,-.735,.306],[-.58,.027,-.591,.489],
+    [-.402,.034,-.445,.658],[-.249,.045,-.292,.797],
+    [-.081,.059,-.119,.875],[.067,.071,.103,.911],
+    [.164,.082,.249,.92],[.39,.099,.439,.921],
+    [.665,.124,.687,.911],[.905,.15,.887,.889],
+    [.926,.152,.909,.887],[1.14,.179,1.104,.87],
+    [1.328,.198,1.301,.839],[1.465,.215,1.44,.797],
+    [1.557,.24,1.545,.714],[1.635,.273,1.633,.615],
+    [1.702,.322,1.699,.518],[1.733,.362,1.734,.461],
+    [1.748,.399,1.748,.415],
+  ]
   const run=(n,fn)=>Array.from({length:n+1},(_,i)=>fn(i/n))
   for (const side of [-1, 1]) {
-    const count=compact?9:13
-    add(paint,surface(2,count,(u,v)=>sideWindow(side,side>0?u:1-u,v)))
+    const count=compact?7:10
+    add(paint,surface(7,count,(u,v)=>sideWindow(side,side>0?u:1-u,v)))
     add(black,wire(run(10,t=>wind(side===1?0:1,.015+.965*t)),.011))
     add(paint,wire(run(10,t=>edge(side,-.958+.654*(.026+.944*t),.026+.944*t,.001)),.018))
-    add(black,surface(12,13,(u,v)=>point(side,[front,rear],u,v,.005)))
-    for (const bounds of [
-      [t=>front(t)+.032,t=>lineB(t)-.055],
-      [t=>lineB(t)+.064,t=>lineC(t)-.021],
-      [t=>lineC(t)+.021,t=>rear(t)-.031]
-    ]) {
-      add(glass,surface(6,count,(u,v)=>point(side,bounds,u,.036+.921*v,.009)))
+    const panel=(start,end,rows,gap,out)=>{
+      const geo=surface(end-start,rows,(u,v,i)=>{
+        const [lo,b,hi,t]=stations[start+i]
+        const f=lerp(gap,1-gap,v)
+        return edge(side,lerp(lo,hi,f),lerp(b,t,f),out)
+      })
+      const {uv,position}=geo.attributes
+      for(let k=0;k<position.count;k++){
+        uv.setXY(k,(position.getZ(k)+1)/2.8,(position.getY(k)-.99)/.462)
+      }
+      return geo
     }
-    const rim=(u,v)=>point(side,[front,rear],u,v,.012)
-    const outline=[...run(12,u=>rim(u,0)),...run(13,v=>rim(1,v)).slice(1),
-      ...run(9,u=>rim(1-u,1)).slice(1)]
-    add(chrome,wire(outline,.008))
-    add(black,wire(run(7,t=>edge(side,lineB(t),.047+.908*t,.012)),.003))
+    const last=stations.length-1
+    add(black,panel(0,last,count,0,.005))
+    for(const [a,b] of [[0,7],[8,11],[12,last]]){
+      add(mat.doorGlass,panel(a,b,count,.026,.011))
+    }
+    // A soft gasket backs the rolled metal strip. At the rear the bright
+    // part widens like the boomerang trim on the Variant's D-pillar.
+    for(const k of [0,2]){
+      for(const [material,width,depth] of [[black,.012,.013],[chrome,.006,.015]]){
+        add(material,surface(last,1,(u,v,i)=>{
+          const z=stations[i][k], t=stations[i][k+1]
+          const rise=smoothstep(z,1.38,1.72)
+          const dz=rise*(v-.5)*(width+.009*rise)*2.1
+          return edge(side,z+dz,t+(k===2?1:-1)*((2*v-1)*(width+.004*rise)/.462*(1-.92*rise)+(i===last?-.008:0)),depth)
+        }))
+      }
+    }
+    add(black,surface(1,10,(u,v)=>edge(side,.132+.074*v+(u-.5)*.006,v,.015)))
+    // The rear door cut follows the leading edge of the quarter glass.
+    add(black,surface(1,10,(u,v)=>edge(side,1.164-.132*v+.009*sin(PI*v)+(u-.5)*.005,v,.015)))
+
+
     const pillar = run(9,t=>rearGlass(side===1?.961:.039,t*.937+.017))
     add(black, wire(pillar, .009))
     add(black, wire(pillar.map(([x, y, z]) => [x + side * .013, y, z - .012]), .015))
@@ -644,7 +745,7 @@ function cabin(add, mat, compact) {
   const roof = (u, v) => {
     const x = 2 * u - 1
     const [px, y, z] = rearGlass(u, 1)
-    const curvature = (.049 * sin(v * PI)**.74) * (1 - x ** 12)
+    const curvature = (.049 * sin(v * PI)**.74) * (1 - x ** 6)
     const channels = .008 * Math.exp(-((abs(x) - .78) ** 2) * 460)
     return [px, y + curvature - channels * sin(v * PI), lerp(z, -.331 - .325 * (1 - x ** 2), v)]
   }
@@ -845,7 +946,9 @@ function reflectRoadside(material, trees, valley, travel, glazing) {
       float sill = smoothstep(.921, .975, carPoint.y) * (1. - smoothstep(1.03, 1.09, carPoint.y));
       float shoulder = smoothstep(.47, .83, abs(carPoint.x)) * smoothstep(1.88, 2.2, carPoint.z);
       bool rearWindow = glazing && carPoint.z > 1.75;
-      if (glazing || roof > 0.0 || sill > 0.0 || shoulder > 0.) {
+      float door = smoothstep(.83,.895,abs(carPoint.x)) * (1.-smoothstep(1.63,2.05,abs(carPoint.z))) *
+        smoothstep(.27,.53,carPoint.y)*(1.-smoothstep(.88,.98,carPoint.y));
+      if (glazing || roof > 0.0 || sill > 0.0 || shoulder > 0. || door > 0.) {
         vec3 ray = reflect(-normalize(vViewPosition), normal);
         float side = abs(carPoint.x);
         float lateral = side + abs(ray.x) * .22;
@@ -880,6 +983,9 @@ function reflectRoadside(material, trees, valley, travel, glazing) {
           float facing = smoothstep(.28, .9, ray.y + .24 * longitudinal);
           vec3 varnish = outgoingLight * vec3(.69,.17,.18) + reflection * vec3(.31,.22,.29) * (.3 + facing);
           float rim = .35 + .65 * smoothstep(.2, .75, side);
+          float horizonLine = smoothstep(-.36,.18,ray.y);
+          vec3 bodyReflection = reflection * (.032+.077*horizonLine);
+          outgoingLight += door * bodyReflection * (1.-.7*leaves);
           float panel = max(max(roof, sill * rim), shoulder * .7);
           outgoingLight = mix(outgoingLight, varnish * (1. - .57 * leaves), panel);
           // Warm sunset glint along the clear coat where the panel curves.
@@ -893,6 +999,41 @@ function reflectRoadside(material, trees, valley, travel, glazing) {
   }
 }
 
+// Where the rows converge on the top of an arch the grid collapses.
+// Filter zero-area faces once, before upload, keeping the shared UV layout.
+function trimCollapsedFaces(geometry){
+  const pos=geometry.attributes.position
+  const indices=geometry.index.array
+  const faces=[]
+  for(let i=0;i<indices.length;i+=3){
+    const a=indices[i],b=indices[i+1],c=indices[i+2]
+    const abx=pos.getX(b)-pos.getX(a),aby=pos.getY(b)-pos.getY(a),abz=pos.getZ(b)-pos.getZ(a)
+    const acx=pos.getX(c)-pos.getX(a),acy=pos.getY(c)-pos.getY(a),acz=pos.getZ(c)-pos.getZ(a)
+    if((aby*acz-abz*acy)**2+(abz*acx-abx*acz)**2+(abx*acy-aby*acx)**2>1e-18)faces.push(a,b,c)
+  }
+  if(faces.length<indices.length)geometry.setIndex(faces)
+}
+
+// Ambient shadow is baked into the paint vertices. This keeps the pressed
+// edges legible on compact hardware without a second material or AO pass.
+function finishPaint(geometry){
+  const p=geometry.attributes.position
+  const tint=new Uint8Array(p.count*3)
+  for(let i=0;i<p.count;i++){
+    const x=abs(p.getX(i)), y=p.getY(i), z=p.getZ(i)
+    const side=smoothstep(x,.73,.886)*(1-smoothstep(abs(z),1.83,2.18))
+    const panel=smoothstep(z,-1.34,-1.03)*(1-smoothstep(z,.79,1.22))
+    const drop=y-waist(z)
+    const rolled=(.19*smoothstep(drop,-.158,-.047)-.21*smoothstep(drop,-.046,-.009))*(1-smoothstep(drop,.004,.03))
+    const lower=.26*(1-smoothstep(y,rocker(z)-.016,rocker(z)+.014))
+    const inset=.18*Math.exp(-((y-.565)**2)*59)
+    const paint=(.68+.32*smoothstep(y,.21,.61))*(1+side*(rolled-(lower+inset)*panel))
+    tint.fill(Math.min(255,Math.round(paint*255)),i*3,i*3+3)
+  }
+  geometry.setAttribute('color',new THREE.BufferAttribute(tint,3,true))
+  geometry.computeVertexNormals()
+}
+
 export function createPassat(logoTexture, trees, valley, compact = Math.min(globalThis.innerWidth, globalThis.innerHeight) < 560) {
   const group = new THREE.Group()
   group.name = 'HILTI Passat Variant'
@@ -901,14 +1042,17 @@ export function createPassat(logoTexture, trees, valley, compact = Math.min(glob
   const unlit = color => new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, toneMapped: false })
   const mat = {
     paint: compact ? standard(0xa40f20, .235, .35, .63) : new THREE.MeshPhysicalMaterial({
-      color: 0xab0c1c, metalness: .39, roughness: .23, clearcoat: .71,
-      clearcoatRoughness: .125, envMapIntensity: .58, side: THREE.DoubleSide,
+      color: 0xb60d20, metalness: .46, roughness: .245, clearcoat: .84,
+      clearcoatRoughness: .145, envMapIntensity: .72, side: THREE.DoubleSide,
     }),
     black: standard(0x080a0e, .46, .22, .45),
     trim: standard(0x17181a, .82, .05, .31),
     lens: standard(0x4a0510, .23, .42, .45),
     chrome: standard(0xd0d5da, .22, .87),
     glass: standard(0x101c27, .115, .34, .47),
+    doorGlass: new THREE.MeshStandardMaterial({
+      map: sideGlassArtwork(), roughness:.125, metalness:.16,envMapIntensity:.35,side:THREE.DoubleSide,
+    }),
     windshield: new THREE.MeshStandardMaterial({
       map: frontGlassArtwork(), roughness: .145, metalness: .24, envMapIntensity: .29,
     }),
@@ -930,6 +1074,7 @@ export function createPassat(logoTexture, trees, valley, compact = Math.min(glob
       }),
     }),
   }
+  mat.paint.vertexColors=true
   const batches = new Map()
   const travel = { value: 0 }
   if (trees && valley) {
@@ -937,6 +1082,7 @@ export function createPassat(logoTexture, trees, valley, compact = Math.min(glob
     reflectRoadside(mat.backlight, trees, valley, travel, true)
     reflectRoadside(mat.windshield, trees, valley, travel, true)
     reflectRoadside(mat.glass, trees, valley, travel, true)
+    reflectRoadside(mat.doorGlass, trees, valley, travel, true)
   }
   function add(material, geometry) {
     if (!batches.has(material)) batches.set(material, [])
@@ -953,7 +1099,8 @@ export function createPassat(logoTexture, trees, valley, compact = Math.min(glob
       for (let i = 0; i < vertices.count; i++) {
         const z = vertices.getZ(i), y = vertices.getY(i)
         const rear = smoothstep(z, 1.88, 2.24)
-        vertices.setY(i, y - .057*Math.max(0,y-.99) + rear * .083 * (1 - smoothstep(y, .23, 1.15)))
+        vertices.setY(i, y - .057*Math.max(0,y-.99) + rear * .083 * (1 - smoothstep(y, .23, 1.15))
+          - (.034*smoothstep(-z,.035,.43)+.029*smoothstep(z,.84,1.79))*smoothstep(y,1.31,1.47))
         vertices.setZ(i, z + rear * .082 * (1 - smoothstep(y, .218, .362)))
       }
     }
@@ -961,6 +1108,10 @@ export function createPassat(logoTexture, trees, valley, compact = Math.min(glob
   const hubs = rollingGear(group, compact, wheels)
   for (const [material, geometries] of batches) {
     const mesh = new THREE.Mesh(geometries.length === 1 ? geometries[0] : mergeGeometries(geometries), material)
+    if(material===mat.paint){
+      trimCollapsedFaces(mesh.geometry)
+      finishPaint(mesh.geometry)
+    }
     mesh.name = Object.keys(mat).find(key => mat[key] === material) || 'decal'
     mesh.receiveShadow = !material.isMeshBasicMaterial
     group.add(mesh)

@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { routeAt, stagesForMenu, LANDMARK_LEAD } from './route.js'
-import { region } from './regions.js'
+import { region, overpassAhead } from './regions.js'
+import { alignment } from './road.js'
 
 // Shared primitive batches, independent of the number of buildings.
 // Window bays, roof tiles and corrugated metal are shaded in object metres.
@@ -38,8 +39,14 @@ function finishes(snow,dusk) {
       if(finish==11.)transformed.x*=.59-.82*position.z;
       if(finish==8.){
         float ragged=sin(21.*position.x+17.*position.z+11.*position.y);
-        transformed.xz*=1.+.096*ragged;
-        transformed.y+=.043*ragged;
+        // Long, tapering cypresses have a broad skirt and a narrower crown.
+        float taper=span.y>9.?1.-.70*position.y:1.;
+        transformed.xz*=taper*(1.+.135*ragged);
+        transformed.y+=.034*ragged;
+      }
+      if(finish==12.){
+        // Slope the orchard terrace back into the hillside.
+        transformed.xz*=vec2(1.)+(.5-position.y)*vec2(.31,.14);
       }
     `)
     shader.fragmentShader=`
@@ -76,10 +83,20 @@ function finishes(snow,dusk) {
         float trim=1.-smoothstep(.032-aa.x*.55,.032+aa.x*.55,abs(q.x-.5));
         float reveal=smoothstep(.86-aa.y*.5,.92+aa.y*.5,q.y);
         float inset=panes.x*panes.y*(1.-.44*trim);
-        if(hash>.94-.22*routeDusk) {
+        // Vary the blind height and depth along each bay without changing
+        // geometry or creating more draw calls for the office district.
+        float detailed=1.-smoothstep(.24,.81,max(aa.x,aa.y));
+        float shutter=smoothstep(.67+.26*hash-aa.y,.76+.26*hash+aa.y,q.y);
+        float edge=smoothstep(.05,.23+aa.x,q.x);
+        glass*=1.-detailed*(.38*shutter+.27*(1.-edge));
+        glass+=vec3(.17,.067,.042)*routeDusk*view*view*(1.-height);
+        float lamps=max(routeDusk,.48*routeSnow);
+        if(hash>.94-.22*lamps) {
           glass=mix(vec3(.35,.235,.12),vec3(.58,.47,.29),fract(hash*283.));
-          totalEmissiveRadiance+=glass*1.6*inset*routeDusk;
+          totalEmissiveRadiance+=glass*(1.1-.62*shutter*detailed)*inset*lamps;
         }
+        // A washed strip of reflected skyline is strongest near the
+        // horizon. The glass panes keep a cool edge even in golden light.
         diffuseColor.rgb=mix(diffuseColor.rgb,glass,inset);
         diffuseColor.rgb*=(1.-.41*reveal)*mix(.44,1.,smoothstep(.0,.32,height));
         diffuseColor.rgb*=.57+.43*smoothstep(.01,.65,span.y*.5-p.y);
@@ -109,9 +126,18 @@ function finishes(snow,dusk) {
         totalEmissiveRadiance+=vec3(.69,.34,.11)*routeDusk*height;
       }else if(kind==8.){
         vec2 leaf=vec2(p.x+p.z,p.y);
-        float grove=texture2D(routeStrata,leaf*.027).r;
-        float roots=smoothstep(.0,.66,height+.08*grove);
-        diffuseColor.rgb*=(.59+.69*grove)*(.34+.82*roots+.23*localFace.y);
+        float grove=texture2D(routeStrata,leaf*.021).r;
+        float vein=texture2D(routeStrata,leaf*.084).r;
+        float roots=smoothstep(.0,.75,height+.16*grove);
+        diffuseColor.rgb*=(.24+.92*grove+.59*vein)*(.28+.99*roots+.23*localFace.y);
+        diffuseColor.rgb+=vec3(.029,.033,.011)*vein*roots;
+      }else if(kind==12.){
+        vec2 field=abs(localFace.y)>.5?p.xz:vec2(u,p.y);
+        float rock=texture2D(routeStrata,field*vec2(.021,.048)).r;
+        float sediment=texture2D(routeStrata,field*vec2(.003,.011)).r;
+        float ivy=smoothstep(.31,.74,sediment+.44*(rock-.5));
+        vec3 soil=diffuseColor.rgb*(.46+.72*rock+.38*sediment);
+        diffuseColor.rgb=mix(soil,soil*vec3(.48,.78,.46),ivy)*(.41+.58*height);
       }else if(kind==10.){
         // A damp plinth, irregular runoff marks and wide concrete joints.
         vec2 wall=vec2(u,p.y);
@@ -123,12 +149,18 @@ function finishes(snow,dusk) {
         // Deformed sediment bands, vertical runoff and fine scree. Filter
         // in texture space so the far face does not shimmer at speed.
         vec2 st=vec2(p.z+.7*p.x,p.y-.08*p.z+.06*p.x);
-        float erosion=texture2D(routeStrata,st*vec2(.004,.0012)).r;
-        st.y+=erosion*.87+.28*sin(.52*st.x);
-        float strata=texture2D(routeStrata,st*vec2(.0021,.014)).r;
-        float grit=texture2D(routeStrata,st*.052).r;
-        float ledge=smoothstep(.57,.84,strata+.18*(grit-.5));
-        diffuseColor.rgb*=.46+.47*erosion+.32*grit+.29*strata+.23*ledge;
+        float erosion=texture2D(routeStrata,st*vec2(.0028,.00054)).r;
+        st.y+=erosion*2.7+.51*sin(.34*st.x);
+        float strata=texture2D(routeStrata,st*vec2(.0018,.009)).r;
+        float grit=texture2D(routeStrata,st*.038).r;
+        float ledge=smoothstep(.48,.84,strata+.24*(grit-.5));
+        // Forested shoulders, strata and shaded fissures share the same
+        // three filtered noise samples, even on the compact terrain.
+        float cover=smoothstep(.52,.92,localFace.y+.52*erosion+.26*grit-.26*ledge);
+        float crease=smoothstep(.19,.62,erosion+.22*(strata-.5));
+        vec3 shale=diffuseColor.rgb*(.43+.64*grit+.56*ledge)*(.46+.72*crease);
+        vec3 scrub=vec3(.044,.067,.024)*(.12+1.55*grit+.31*strata);
+        diffuseColor.rgb=mix(shale,scrub,cover)*(.35+.72*height);
         diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.69,.75,.81),routeSnow*ledge*.32);
       }else if(kind==4.){
         totalEmissiveRadiance+=diffuseColor.rgb*(.25+2.*routeDusk);
@@ -160,8 +192,8 @@ function rockFace(compact){
     const x=pos.getX(i),z=pos.getZ(i),t=pos.getY(i)+.5
     const a=Math.atan2(z,x)
     const ridge=.13*Math.sin(5*a+.83*t)+.06*Math.sin(11*a-3*t)
-    const r=1+ridge+.09*Math.sin(t*23+4*a)+.034*Math.cos(a*17+t*31)
-    const y=t-.5+t*(.074*Math.sin(3*a)+.048*Math.cos(8*a+3*t))
+    const r=(1+ridge+.067*Math.sin(t*23+4*a)+.034*Math.cos(a*17+t*31))*(1-.66*t**4)
+    const y=t-.5+t*(.046*Math.sin(3*a)+.035*Math.cos(8*a+3*t))
     pos.setXYZ(i,x*r+.085*t*t,y,z*r+.043*t)
   }
   geo.computeVertexNormals()
@@ -279,7 +311,7 @@ function station(number,compact) {
     place(side*70,0,-8)
     for(let j=0;j<count;j++){
       const t=j/(count-1),ridge=Math.sin(t*Math.PI)
-      const high=7+ridge*(10+rand()*12)+rand()*5
+      const high=6+ridge*(8+rand()*9)+rand()*4
       const x=side*(rand()*17-4)
       const z=t*130-65+rand()*8
       const stone=pick([0x645e55,0x514f48,0x5c5952,0x5e5e58])
@@ -290,7 +322,7 @@ function station(number,compact) {
 
   function grove(side,vineyard) {
     place(side*54,0,8,side*.13)
-    block(0,-7,0,45,11,101,vineyard?0x767642:0x958457)
+    block(0,-7,0,45,11,101,vineyard?0x767642:0x958457,box,0,12)
     const count=compact?5:8
     for(let i=0;i<count;i++){
       const x=i*5-17
@@ -449,6 +481,33 @@ function station(number,compact) {
     }
   }
 
+  // Roadside lighting is part of each stationary city cell. Solve the
+  // world-space shoulder once and transform it into the station's frame.
+  // Lamp housings and short galvanized arms reuse the existing box batch.
+  function streetLights(){
+    const road=alignment(s)
+    const stationAngle=Math.atan(road.heading)
+    const inverse=new T.Matrix4().makeRotationY(stationAngle)
+    const bridge=overpassAhead(s-120)-120
+    for(const z of [-84,-28,28,84]){
+      if(Math.abs(z-bridge)<9)continue
+      for(const dir of [-1,1]){
+        const edge=dir<0?-21.65:15.15
+        const local=new T.Vector3(road.x(z)+road.heading*z+edge,road.y(z)+road.elevation*z,-z)
+        local.applyMatrix4(inverse)
+        place(local.x,local.y,local.z,stationAngle-Math.atan(road.yaw(z)+road.heading))
+        block(0,-.55,0,.24,10.36,.24,steel)
+        if(!compact){
+          block(0,-.5,0,.53,1.77,.53,graphite)
+          block(0,1.03,0,.37,.31,.37,steel)
+        }
+        beam(0,9.69,0,-dir*1.31,10.31,0,.15,steel)
+        block(-dir*1.86,10.2,0,1.27,.23,.49,graphite)
+        block(-dir*1.89,10.13,0,1.16,.104,.465,0xffdca2,box,0,4)
+      }
+    }
+  }
+
   function offices(side) {
     const n=compact?2:3
     for(let i=0;i<n;i++){
@@ -467,6 +526,13 @@ function station(number,compact) {
       }else{
         block(0,h+.93,1,27.54,.56,22,graphite)
         for(const x of [-7,7])block(x,h,-2,7,2.1,13,slate,box,0,2)
+      }
+      // A retaining wall and a planted terrace meet the raised motorway
+      // verge, including on the downhill side of the district.
+      block(0,-8,0,41,11.44,38,0x726f68,box,0,10)
+      block(0,3.44,0,41.42,.24,38.44,slate)
+      for(const az of [-1,1]){
+        block(-side*18.56,3.5,az*9.15,2.4,1.52,16.9,0x3c522b,box,0,8)
       }
       block(0,-6,0,34,14,30,0x8e857c,box,0,1)
       block(0,8,0,35,1,31,graphite)
@@ -540,6 +606,7 @@ function station(number,compact) {
         else windpark(-side)
         break
       case 'city':
+        streetLights()
         if(!first&&phase===3)industrial(side)
         else {
           offices(side)

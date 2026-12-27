@@ -28,11 +28,21 @@ export async function loadImages(){
   grove.colorSpace=trees.colorSpace=valley.colorSpace=T.SRGBColorSpace
   const logo=fleetLogo(svg)
   const environment=paintMap(2048,1024,ctx=>{
-    ctx.fillStyle='#809aba'
+    const dome=ctx.createLinearGradient(0,0,0,510)
+    dome.addColorStop(0,'#5275a4')
+    dome.addColorStop(.67,'#b3c9df')
+    dome.addColorStop(1,'#ffe8c7')
+    ctx.fillStyle=dome
     ctx.fillRect(0,0,2048,1024)
     ctx.drawImage(valley.image,0,190,2048,405)
-    ctx.fillStyle='#463731'
-    ctx.fillRect(0,595,2048,429)
+    // Road, guard rail and sky occupy separate bands in the same PMREM
+    // image. The low steel strip reads in door creases, including Eco.
+    const ground=ctx.createLinearGradient(0,538,0,1024)
+    ground.addColorStop(0,'#29282a')
+    ground.addColorStop(.16,'#5e5654')
+    ground.addColorStop(1,'#302e32')
+    ctx.fillStyle=ground
+    ctx.fillRect(0,547,2048,477)
     for(let i=0;i<60;i++){
       const n=(i*173)%2048
       const h=65+Math.cos(i*25.39)*43
@@ -40,6 +50,14 @@ export async function loadImages(){
       ctx.beginPath()
       ctx.ellipse(n,553,36,h*.64,0,0,Math.PI*2)
       ctx.fill()
+    }
+    ctx.fillStyle='#b9b8b2'
+    ctx.fillRect(0,543,2048,6)
+    ctx.fillStyle='#716c65'
+    ctx.fillRect(0,552,2048,4)
+    for(let i=0;i<8;i++){
+      ctx.fillStyle='#847e74'
+      ctx.fillRect(52+256*i,667,135,8)
     }
   })
   environment.mapping=T.EquirectangularReflectionMapping
@@ -54,11 +72,25 @@ export async function loadImages(){
 export function shadowMaker(scene){
   const shadow=paintMap(192,256,ctx=>{
     ctx.shadowColor='#000'
-    ctx.shadowBlur=15
-    ctx.fillStyle='black'
+    // Bake penumbra, underbody and tyre contact into one small texture.
+    // Avoid a hard rectangular edge and keep the two instanced draws.
+    ctx.shadowBlur=18
+    ctx.fillStyle='rgba(0,0,0,.58)'
     ctx.beginPath()
-    ctx.roundRect(25,21,142,214,21)
+    ctx.roundRect(32,26,128,204,36)
     ctx.fill()
+    ctx.shadowBlur=9
+    ctx.fillStyle='rgba(0,0,0,.75)'
+    ctx.beginPath()
+    ctx.roundRect(37,34,118,188,23)
+    ctx.fill()
+    ctx.shadowBlur=5
+    ctx.fillStyle='#000'
+    for(const x of [38,154])for(const y of [62,188]){
+      ctx.beginPath()
+      ctx.ellipse(x,y,11,14,0,0,Math.PI*2)
+      ctx.fill()
+    }
   })
   const contact=new T.MeshBasicMaterial({map:shadow,transparent:true,opacity:.83,depthWrite:false})
   const cast=contact.clone()
@@ -103,7 +135,7 @@ export function shadowMaker(scene){
           const xz=-s*length-i*dx,zz=-c*length-i*dz
           const wx=c*wide,wz=-s*wide
           matrix.set(wx,xz,0,x+offset*dx,
-            wz*slope,zz*slope,1,y+.027+offset*dz*slope,
+            -wz*slope,-zz*slope,1,y+.027-offset*dz*slope,
             wz,zz,0,z+offset*dz,
             0,0,0,1)
           batch.setMatrixAt(batch.count++,matrix)
@@ -168,7 +200,7 @@ function vehicles(scene, addShadow,profile) {
   }
   function place(frame,obj,x,z,turn){
     obj.position.set(frame.x(z)+x,frame.y(z),-z)
-    obj.rotation.y=turn
+    obj.rotation.set((frame.y(z+1)-frame.y(z-1))*.5,turn,0)
     const compact=lightweight()
     selectTrafficDetail(obj,compact)
     distant.place(obj,z,compact)
@@ -312,14 +344,17 @@ export async function createDrive(canvas,mode='auto') {
       const p=shot.progress
       const portrait=camera.aspect<1
       const side=shot.index%2===0
-      const x=portrait ? 1.32-.97*p : side ? 3.95-2.67*p : -1.87+1.91*p
-      const z=portrait ? 9.5+1.36*p : side ? 5.85+.9*p : 7.65-1.6*p
-      const height=portrait ? 1.53+.47*p : side ? 1.08+.85*p : 2.88-1.75*p
+      // A low tracking shot reveals the entire window line and both doors.
+      // Keep the chase camera and the portrait framing independent.
+      const profileShot=shot.index%6===2&&camera.aspect>=1.35
+      const x=portrait ? 1.32-.97*p : profileShot?8.74-2.85*p+Math.max(0,1.77-camera.aspect)*2.1:side ? 3.95-2.67*p : -1.87+1.91*p
+      const z=portrait ? 9.5+1.36*p : profileShot?2.36+3.03*p:side ? 5.85+.9*p : 7.65-1.6*p
+      const height=portrait ? 1.53+.47*p : profileShot?1.12+.33*p:side ? 1.08+.85*p : 2.88-1.75*p
       camera.fov=portrait ? 51+Math.max(0,.54-camera.aspect)*77 : 38+Math.max(0,1.72-camera.aspect)*14
       const tan=Math.tan(camera.fov*Math.PI/360)
       camera.updateProjectionMatrix()
       camera.position.set(x,height,z)
-      const yaw=Math.atan2(x,z)+Math.atan((portrait ? .015 : .361)*tan*camera.aspect)
+      const yaw=Math.atan2(x,z)+Math.atan((portrait ? .015 : profileShot ? .323 : .361)*tan*camera.aspect)
       camera.rotation.set(-Math.atan2(height-.78,Math.hypot(x,z))+(portrait?.055:.115)*tan,yaw,0)
     }
     scenery(frame,camera)

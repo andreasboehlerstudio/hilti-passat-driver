@@ -87,23 +87,40 @@ function roadSurface(gravel) {
         float stripe = mod(laneX + 1.875,3.75)-1.875;
         float distanceFromEdge = min(laneX+1.875,9.375-laneX);
         float asphalt = min(laneX+2.64,11.94-laneX);
-        float tire = exp(-12.*pow(abs(abs(stripe)-.81),2.));
+        // Wheel polish follows the lane. Offset the tracks by a few cm
+        // using the same filtered road noise, not the current camera.
+        float tread=abs(stripe+.085*fine)-.81;
+        float tire=exp(-11.*tread*tread);
         float shimmer = pow(max(0.,dot(normalize(vec3(x-playerX,2.5,z)),normalize(vec3(sunAngle*1.35,.27,1.)))),15.);
         float dust = noiseAt(p*vec2(.006,.00032));
         float rock = texture2D(aggregate,p*vec2(.26,.061)).g-.295;
         float wear = texture2D(aggregate,p*vec2(.09,.004)).g-.295;
-        vec3 base = vec3(.323,.313,.309) + .056*grit + .036*fine + .021*dust+.57*rock+.23*wear;
-        float seam = abs(stripe)-1.51+.003*fine;
-        base -= .029 * line(seam,.024) + .025*line(seam+.077,.038);
-        base += .028*cos(stripe*1.67) - .032*tire;
+        vec3 base = vec3(.310,.308,.310) + .063*grit + .042*fine + .037*dust+.63*rock+.27*wear;
+        // The narrow binder joint and repaired sections run beside the
+        // white lines. Fade away subpixel repairs to prevent flicker.
+        float closeUp=1.-smoothstep(8.,58.,z);
+        float seam = abs(stripe)-1.60+.026*fine;
+        float joint=line(seam,.023);
+        float tar=1.-smoothstep(-.16,.33,dust+.44*fine);
+        base -= closeUp*(.059*joint+(.014+.048*tar)*line(seam+.077,.041));
+        base += .022*cos(stripe*1.67)-(.039+.031*wear)*tire;
+        base += vec3(.031,.035,.041)*tire*smoothstep(3.,39.,z)*(1.-cloud);
+        base -= .029*smoothstep(.04,.31,wear+.30*dust)*smoothstep(.19,.62,abs(stripe));
         base += (.054+.028*fine)*smoothstep(8.,210.,z);
         base += vec3(.205,.143,.078) * shimmer * (.8+grit*.44)*(1.-cloud)*(1.-dusk);
         base -= .07 * (1.-smoothstep(-.4,.4,distanceFromEdge));
-        base -= .023*line(stripe+.09+.016*fine,.014);
+        base -= .053*tar*line(stripe+.19+.048*fine,.017)*closeUp;
         float atDash = abs(mod(s+3.,18.)-9.);
         float dashes = line(atDash,3.);
-        float paint = max(line(distanceFromEdge,.094),line(abs(stripe)-1.875,.086)*dashes*step(.5,distanceFromEdge));
-        base = mix(base,vec3(.99,.967,.902)+.105*grit,paint*(.908+.09*fine+.316*rock));
+        float chip=closeUp*max(0.,-.19-grit-.65*rock);
+        float paint=max(line(distanceFromEdge,.097-.031*chip),
+          line(abs(stripe)-1.875,.086-.033*chip)*dashes*step(.5,distanceFromEdge));
+        float coverage=clamp(.918+.076*fine+.335*rock-.49*chip,0.,1.);
+        base=mix(base,vec3(.99,.979,.948)+.105*grit,paint*coverage);
+        // Rolled gravel and a dark band of road dirt along the hard shoulder.
+        float divider=1.-smoothstep(-2.05,-1.98,laneX);
+        vec3 shoulder=mix(vec3(.244,.242,.226),vec3(.384,.356,.303),hot);
+        base=mix(base,shoulder*(.81+.45*fine)+.46*rock+.17*grit,divider*.68);
         if(asphalt < 0.) {
           float meadow=texture2D(grain,p*.000046).r;
           float furrow=sin(.71*x+.172*s+1.5*meadow);
@@ -116,6 +133,7 @@ function roadSurface(gravel) {
           base = mix(vec3(.29,.284,.205),green,smoothstep(.0,.8,-asphalt+.21*grit));
           base += grit*.15 + fine*.08 + dust*.086 + .12*noiseAt(p*.00057);
           base *= .75+.27*smoothstep(-.8,1.0,cos(x*1.23+s*.079)+.8*dust);
+          base=mix(base,shoulder*(.81+.38*fine)+.33*rock+.12*grit,divider*.68);
         }
         if(wet>.001){
           // Broad sky reflection at grazing angles. Wheel tracks break up the
@@ -142,7 +160,11 @@ function roadSurface(gravel) {
           float shoulder=1.-smoothstep(-.30,.09,distanceFromEdge+.15*dust+.09*fine);
           float drift=clamp(.05+.22*dust+.16*fine+.15*rock+.06*abs(stripe)-.24*tire,0.,.28);
           float frost=max(shoulder,drift*(1.-paint));
-          base=mix(base,vec3(.81,.875,.94)+.075*grit+.05*fine+.09*rock+.034*dust,snow*frost);
+          vec3 powder=vec3(.81,.875,.94)+.075*grit+.05*fine+.09*rock+.034*dust;
+          float offRoad=smoothstep(12.,18.,laneX);
+          float driftField=.065*sin(s*.142+.23*x+fine)+.046*shadowField+.24*dust;
+          powder+=offRoad*(.078+driftField);
+          base=mix(base,powder,snow*frost);
         }
         // Long, intermittent shadows across the surface from roadside vegetation.
         base *= mix(vec3(.64,.721,.85),vec3(1.09,1.019,.977),mix(light,.61,cloud));
@@ -156,10 +178,14 @@ function roadSurface(gravel) {
         float nearestRail=min(abs(laneX+2.69),abs(laneX-12.41));
         float footing=1.-smoothstep(.0,.54,nearestRail);
         float railRoot=1.-smoothstep(.06,.32,abs(mod(s+7.,4.)-2.));
-        base *= (1.-.33*footing*(.53+.47*railRoot))*(1.-light*(1.-cloud*.7)*(.28*rail+.23*post*(1.-rail)));
+        float median=1.-smoothstep(-2.74,-2.16,laneX);
+        base *= (1.-.39*footing*(.56+.44*railRoot))*(1.-.16*median);
+        base *= 1.-light*(1.-cloud*.7)*(.28*rail+.23*post*(1.-rail));
         float beam = exp(-pow(abs((x-playerX)/(.65+.16*max(z,0.))),2.));
         base += vec3(.42,.52,.62)*flash*beam*smoothstep(2.,6.,z)*(1.-smoothstep(8.,60.,z));
         base*=mix(vec3(1.),vec3(.63,.72,.93),dusk)*(.77+.23*lightLevel);
+        // Snow receives diffuse skylight outside the dark tyre lanes.
+        base=mix(base,base*vec3(1.16,1.10,1.01)+.052,snow*smoothstep(12.,19.,laneX));
         base+=vec3(.10,.096,.076)*beam*dusk*smoothstep(1.,8.,z)*(1.-smoothstep(20.,90.,z));
         // Pack a signed ripple into the otherwise unused alpha of visible
         // water. The lens can reuse the rendered skyline without another pass.
@@ -199,11 +225,11 @@ function strip(scene, section, material) {
   if(shore)geometry.setAttribute('shore',shore)
   for (let i=0; i<=steps; i++) {
     for (let j=0; j<section.length; j++) {
-      const [x,,color] = section[j]
-      uvs.push(x,zs[i])
+      const [x,y,color] = section[j]
+      uvs.push(shore?x:(y-.38)/.38,zs[i])
       if (color) colors.push(...new T.Color(color).toArray())
       const a=i*section.length+j, b=a+section.length
-      if (i<steps && j<section.length-1) indices.push(a,a+1,b,b,a+1,b+1)
+      if (i<steps && j<section.length-1 && !section[j][3]) indices.push(a,a+1,b,b,a+1,b+1)
     }
   }
   geometry.setIndex(indices)
@@ -239,25 +265,130 @@ export function instances(scene, geometry, material, count) {
   return batch
 }
 
+// A 4 m galvanized W-beam panel. The embossing, lap, bolt heads and
+// runoff share a small mipmapped texture, anchored to the post stations.
+// It costs one lookup only on the narrow, visible strip of the beam.
+function crashBarrier(uniforms){
+  const width=512, height=64
+  const pixels=new Uint8Array(width*height*4)
+  let seed=547
+  const rand=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296)
+  for(let i=0;i<width;i++){
+    const z=((i+.5)/width-.5)*4
+    const stain=(rand()-.5)*.11+.045*Math.sin(z*12.7)
+    for(let j=0;j<height;j++){
+      const y=(j+.5)/height
+      let value=.84+.165*(rand()-.5)+stain*(1-y)
+      if(Math.abs(z)<.13)value*=.93
+      if(Math.abs(z+.13)<.011)value*=.49
+      if(Math.abs(z+.113)<.006)value*=1.33
+      const dz=(Math.abs(z)-.072)*128
+      const dy=(Math.abs(y-.5)-.271)*49
+      const r=dz*dz+dy*dy
+      if(r<10)value*=.36
+      if(r<5)value=.85+.22*dy-.12*dz
+      const offset=4*(j*width+i)
+      pixels.fill(Math.min(255,value*255),offset,offset+3)
+      pixels[offset+3]=255
+    }
+  }
+  const map=new T.DataTexture(pixels,width,height)
+  map.wrapS=T.RepeatWrapping
+  map.magFilter=T.LinearFilter
+  map.minFilter=T.LinearMipmapLinearFilter
+  map.generateMipmaps=true
+  map.anisotropy=4
+  map.needsUpdate=true
+  const mat=new T.MeshBasicMaterial({map,vertexColors:true,side:T.DoubleSide})
+  mat.onBeforeCompile=shader=>{
+    shader.uniforms.station=uniforms.travel
+    shader.uniforms.overpass=uniforms.bridge
+    shader.uniforms.clouds=uniforms.cloud
+    shader.uniforms.snowfall=uniforms.snow
+    shader.uniforms.duskLevel=uniforms.dusk
+    shader.uniforms.canopyDensity=uniforms.shade
+    shader.vertexShader=`
+      uniform float station,overpass,clouds,snowfall,duskLevel,canopyDensity;
+    `+shader.vertexShader.replace('#include <color_vertex>',`
+      #include <color_vertex>
+      float s=station+uv.y;
+      float sun=1.-clouds;
+      vMapUv=vec2((s+7.)*.25,uv.x);
+      float shade=smoothstep(3.9,6.1,abs(uv.y-overpass+3.7));
+      float forest=sin(s*.055-position.x*.077)+.26*sin(s*.421-position.x*.68);
+      shade*=1.-.52*canopyDensity*(1.-smoothstep(-1.1,-.38,forest));
+      float top=smoothstep(.78,.97,uv.x);
+      float upper=smoothstep(.52,.86,uv.x);
+      vec3 sunset=mix(vec3(1.,.77,.55),vec3(1.,.41,.25),duskLevel);
+      vec3 sky=mix(vec3(.71,.81,1.04),vec3(.39,.54,.91),duskLevel);
+      vec3 key=mix(sky,sunset,(.38+.62*top)*sun*shade);
+      vColor.rgb*=key*(.56+.44*shade)*(.79+.21*upper);
+      vColor.rgb=mix(vColor.rgb,vec3(.80,.86,.92),snowfall*top*.75);
+    `)
+  }
+  return mat
+}
+
+// Static shape and lens inserts share the same instance and draw call.
+// Dark, tapering side faces and a sloped head give the roadside posts
+// depth. One rectangular lens on the right, two circular ones on the left.
+function delineator(left){
+  const positions=[],colors=[]
+  function face(a,b,c,shade){
+    positions.push(...a,...b,...c)
+    const rgb=new T.Color(shade).toArray()
+    colors.push(...rgb,...rgb,...rgb)
+  }
+  function quad(a,b,c,d,shade){
+    face(a,b,c,shade)
+    face(a,c,d,shade)
+  }
+  const sign=left?-1:1
+  const outline=(x,y)=>[x,y+sign*.25*x,.053]
+  const white=[0x948f86,0xdedbd2,0xe9e9e2]
+  for(const [lo,hi,black] of [[-.12,.78,false],[.78,1.045,true],[1.045,1.098,false]]){
+    const l=outline(-.07,lo),r=outline(.07,lo),a=outline(-.07,hi),b=outline(.07,hi)
+    const back=[0,lo,-.094],peak=[0,hi,-.094]
+    quad(l,r,b,a,black?0x14191f:white[2])
+    quad(l,a,peak,back,black?0x090d14:white[0])
+    quad(r,back,peak,b,black?0x101419:white[1])
+    if(hi>1.09)face(a,b,peak,0xeeeeea)
+  }
+  if(left){
+    for(const y of [.859,.966]){
+      for(let i=0;i<8;i++){
+        const point=k=>[.034*Math.cos(k*Math.PI/4),y+.034*Math.sin(k*Math.PI/4),.058]
+        face([0,y,.058],point(i),point(i+1),0xfff8dc)
+      }
+    }
+  }else{
+    quad([-.029,.831,.058],[.029,.831,.058],[.029,.99,.058],[-.029,.99,.058],0xfff8dc)
+  }
+  const geo=new T.BufferGeometry()
+  geo.setAttribute('position',new T.Float32BufferAttribute(positions,3))
+  geo.setAttribute('color',new T.Float32BufferAttribute(colors,3))
+  return geo
+}
+
 export function buildRoad(scene,gravel,wood) {
   const surface=roadSurface(gravel)
-  const banks=[-1,1].map(side=>verge(scene,side,wood))
+  const banks=[-1,1].map(side=>verge(scene,side,wood,surface.uniforms))
   const road = strip(scene,[[-400,3.1],[-86,1.8],[-22,-.12],[-19.1,0],[-18,0],[12,0],[12.68,0],[16,.12],[18,.28],[65,3.3],[400,4.2]],surface)
-  const metal=new T.MeshBasicMaterial({vertexColors:true,side:T.DoubleSide})
+  const metal=crashBarrier(surface.uniforms)
   const rails=[-2.69,-3.81,12.41,-18.91]
-  const barriers = rails.map(x=>{
+  const barriers=strip(scene,rails.flatMap(x=>{
     const dir = (x === -2.69 || x===-18.91) ? 1 : -1
-    return strip(scene, [
-      [x,.38,0x443d33],[x+dir*.09,.44,0x9a9388],[x+dir*.09,.49,0x6a6561],
-      [x,.566,0x4e4b47],[x+dir*.09,.64,0xd1c4b5],[x+dir*.09,.7,0x88847e],
-      [x,.76,0xcac2b6],[x-dir*.092,.76,0xffe6c3],
-    ],metal)
-  })
-  const postMat=new T.MeshStandardMaterial({color:0x928e87,roughness:.65})
+    return [
+      [x,.38,0x353942],[x+dir*.09,.44,0x8f969e],[x+dir*.09,.49,0xb7c2ce],
+      [x,.566,0x4c555c],[x+dir*.09,.64,0xbac2c5],[x+dir*.09,.7,0x797f85],
+      [x,.76,0xe7ebeb],[x-dir*.092,.76,0xbfc4c6,true],
+    ]
+  }),metal)
+  const postMat=new T.MeshStandardMaterial({color:0x757984,roughness:.65,metalness:.31})
   const posts=instances(scene,new T.BoxGeometry(.115,.82,.127),postMat,4*127)
-  const markers=instances(scene,new T.BoxGeometry(.13,.96,.095),new T.MeshBasicMaterial({color:0xfff8ec}),20)
-  const black=instances(scene,new T.BoxGeometry(.137,.24,.1),new T.MeshBasicMaterial({color:0x15181b}),20)
-  const reflect=instances(scene,new T.BoxGeometry(.053,.133,.107),new T.MeshBasicMaterial({color:0xfff6d5}),20)
+  const markerMat=new T.MeshBasicMaterial({vertexColors:true,side:T.DoubleSide})
+  const markers=[true,false].map(left=>instances(scene,delineator(left),markerMat,10))
+  const linked=[posts,...markers]
   const obj=new T.Object3D()
   const centres=[],levels=[],coasts=[]
   return (frame,run)=>{
@@ -279,8 +410,7 @@ export function buildRoad(scene,gravel,wood) {
     u.snow.value=snow
     metal.color.setRGB(1-.21*cloud-.37*area.dusk,1-.08*cloud-.23*area.dusk,1-.12*area.dusk)
     metal.color.multiplyScalar(.81+.19*area.brightness)
-    markers.material.color.setRGB(.88-.47*area.dusk,.86-.38*area.dusk,.83-.24*area.dusk)
-    reflect.material.color.setRGB(1,.95-.16*area.dusk,.8-.32*area.dusk)
+    markerMat.color.setRGB(.96-.42*area.dusk,.94-.35*area.dusk,.91-.22*area.dusk)
     if(wet>.001){
       const rear=u.rear.value
       rear[0].set(run.x,-2.36)
@@ -305,35 +435,34 @@ export function buildRoad(scene,gravel,wood) {
     }
     for(const bank of banks)bank(frame,coasts)
     road(centres,levels,coasts)
-    for (const barrier of barriers) barrier(centres,levels)
+    barriers(centres,levels)
     let id=0
     for (let n=0;n<127;n++) {
       const z=4*n-5-frame.distance%4
       const x=frame.x(z), level=frame.y(z)
+      obj.rotation.y=-frame.yaw(z)
       for (const edge of rails) {
-        obj.position.set(x+edge,level+.36,-z)
+        const offset=(edge===-2.69||edge===-18.91)?-.064:.064
+        obj.position.set(x+edge+offset,level+.313,-z)
         obj.updateMatrix()
         posts.setMatrixAt(id++,obj.matrix)
       }
     }
     for (let i=0;i<20;i++) {
       const z=50*Math.floor(i/2)+16-frame.distance%50
-      const offset=i%2===0 ? -2.64 : 12.38
-      obj.position.set(frame.x(z)+offset,frame.y(z)+.61,-z)
+      const offset=i%2===0 ? -2.84 : 12.56
+      obj.position.set(frame.x(z)+offset,frame.y(z),-z)
+      obj.rotation.y=-frame.yaw(z)+(i%2===0?.12:-.12)
       obj.updateMatrix()
-      markers.setMatrixAt(i,obj.matrix)
-      obj.position.y+=.33
-      obj.updateMatrix()
-      black.setMatrixAt(i,obj.matrix)
-      reflect.setMatrixAt(i,obj.matrix)
+      markers[i%2].setMatrixAt(i>>1,obj.matrix)
     }
-    for(const batch of [posts,markers,black,reflect]) batch.instanceMatrix.needsUpdate=true
+    for(const batch of linked)batch.instanceMatrix.needsUpdate=true
   }
 }
 
 // Follow the same centreline as the carriageway. The bank eases down
 // into the fields in open sections and rises into woodland in cuttings.
-function verge(scene,side,wood) {
+function verge(scene,side,wood,uniforms) {
   const geo=new T.BufferGeometry()
   const positions=new T.BufferAttribute(new Float32Array(zs.length*12),3).setUsage(T.DynamicDrawUsage)
   const uv=new T.BufferAttribute(new Float32Array(zs.length*8),2).setUsage(T.DynamicDrawUsage)
@@ -351,9 +480,20 @@ function verge(scene,side,wood) {
   const coat={value:0}
   mesh.material.onBeforeCompile=shader=>{
     shader.uniforms.coat=coat
-    shader.fragmentShader='uniform float coat;\n'+shader.fragmentShader.replace('#include <map_fragment>',`
+    shader.uniforms.dry=uniforms.hot
+    shader.uniforms.underbrush=uniforms.grain
+    shader.fragmentShader='uniform float coat,dry; uniform sampler2D underbrush;\n'+shader.fragmentShader.replace('#include <map_fragment>',`
       #include <map_fragment>
       vec3 hills=diffuseColor.rgb;
+      // Anchor patchy turf to the same repeating 56 m bank UVs. Avoid
+      // the stretched green bands at the foot of the roadside cutting.
+      vec2 bank=vMapUv*vec2(.5,.18);
+      float turf=texture2D(underbrush,bank).r;
+      float weeds=texture2D(underbrush,bank*3.).r;
+      float cover=smoothstep(.03,.46,vMapUv.y+.14*turf);
+      vec3 earth=mix(vec3(.077,.061,.037),vec3(.21,.146,.077),dry);
+      hills=mix(earth,hills,.36+.64*cover);
+      hills*=vec3(.91,.97,.94)*(.56+.58*turf+.31*weeds)*(.72+.28*cover);
       float fine=dot(hills,vec3(.25,.68,.07));
       float layer=smoothstep(.005,.14,fine+.09*(1.-vMapUv.y));
       vec3 snowfield=vec3(.53,.65,.77)*(.51+.51*layer+.36*fine);
@@ -367,7 +507,7 @@ function verge(scene,side,wood) {
   const heights=[0,.23,.69,1]
   return (frame,coasts)=>{
     const style=scene.userData.region
-    mesh.material.color.setRGB(.75+style.dry*.7,.72-style.dry*.29,.62-style.dry*.45).multiplyScalar(style.brightness)
+    mesh.material.color.setRGB(.75+style.dry*.32,.72-style.dry*.15,.62-style.dry*.15).multiplyScalar(style.brightness)
     coat.value=scene.userData.weather.snow
     for (let i=0;i<zs.length;i++){
       const z=zs[i], s=frame.distance+z

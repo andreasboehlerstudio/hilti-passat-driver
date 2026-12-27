@@ -14,10 +14,17 @@ export function highlands(scene,profile,grove){
   function range(compact){
     const cols=compact?262:448,rows=compact?22:39
     const pos=[],uv=[],indices=[],layers=[]
+    // Spend the same vertex budget over the wider range seen by the
+    // side camera. Preserve full angular resolution straight ahead.
+    const bearing=u=>{
+      const a=(u-.5)*3.3
+      const outer=Math.max(0,Math.abs(a)-.92)
+      return a+Math.sign(a)*outer*outer*1.85
+    }
     for(let j=0;j<=rows;j++){
       const t=j/rows,r=1120-600*t
       for(let i=0;i<=cols;i++){
-        const u=i/cols,a=(u-.5)*3.3
+        const u=i/cols,a=bearing(u)
         const x=u*18+17.119,y=t*2.7
         let f=1,amp=.42,rock=0
         for(let o=0;o<6;o++){
@@ -42,7 +49,7 @@ export function highlands(scene,profile,grove){
     for(let layer=1;layer<=2;layer++){
       const start=pos.length/3, r=510-layer*48, count=cols*2
       for(let i=0;i<=count;i++){
-        const u=i/count,a=(u-.5)*3.3,k=15*layer+u*7
+        const u=i/count,a=bearing(u),k=15*layer+u*7
         const roll=.45+.16*Math.cos(k*5)+.39*noise(k*2,layer)
         const h=(.013+roll*roll*.34)*(.39+.61*(layer===1?1:.24))+
           .048*(noise(k*13,1)-.5)+.019*(noise(k*111,4)-.5)

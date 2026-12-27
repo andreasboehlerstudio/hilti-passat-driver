@@ -44,6 +44,46 @@ for(const compact of [false,true]){
     assert.ok(car.children.length<=25)
   })
 
+  test(tier+' B9 side glass has three separate panes per side in one mesh',()=>{
+    const car=model(compact)
+    const glass=car.getObjectByName('doorGlass').geometry
+    const {position,uv}=glass.attributes
+    assert.ok(uv.array.every(Number.isFinite))
+    // Count connected panes by their shared vertex indices, independent
+    // of the tessellation level or the order of the merged surfaces.
+    const groups=Array.from({length:position.count},(_,i)=>i)
+    const root=i=>groups[i]===i?i:(groups[i]=root(groups[i]))
+    const index=glass.index.array
+    for(let i=0;i<index.length;i+=3){
+      const a=root(index[i])
+      groups[root(index[i+1])]=a
+      groups[root(index[i+2])]=a
+    }
+    const bounds=new Map()
+    const point=new T.Vector3()
+    for(const i of index){
+      const id=root(i)
+      if(!bounds.has(id))bounds.set(id,new T.Box3())
+      bounds.get(id).expandByPoint(point.fromBufferAttribute(position,i))
+    }
+    assert.equal(bounds.size,6)
+    const panes=[...bounds.values()]
+    const side=s=>panes.filter(b=>s*b.min.x>0).sort((a,b)=>a.min.z-b.min.z)
+    const left=side(-1),right=side(1)
+    assert.equal(left.length,3)
+    assert.equal(right.length,3)
+    for(let i=0;i<3;i++){
+      const a=left[i],b=right[i]
+      assert.ok(a.max.x<-.55 && a.max.z-a.min.z>.25 && a.max.y-a.min.y>.15)
+      assert.ok(Math.abs(a.min.x+b.max.x)<1e-5 && Math.abs(a.max.x+b.min.x)<1e-5)
+      assert.equal(a.min.z,b.min.z)
+      assert.equal(a.max.z,b.max.z)
+    }
+    const paint=car.getObjectByName('paint').geometry.attributes
+    assert.equal(paint.color.normalized,true)
+    assert.equal(paint.color.count,paint.position.count)
+  })
+
   test(tier+' lamps, left indicator and paired wheels remain animated',()=>{
     const car=model(compact)
     const { hubs,mat,indicator }=car.userData.passat

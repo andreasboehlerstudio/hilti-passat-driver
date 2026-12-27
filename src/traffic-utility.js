@@ -193,11 +193,35 @@ export function tallCar(parts, van, tools) {
       rail(shiny,satin,8,u=>rearPane(u,1,.024),.009)
       rail(shiny,satin,8,u=>sidePane(u,1,.024),.009)
     }
+    if(!van){
+      // A folded door pressing follows the flare at both wheel wells. Keep
+      // the B-pillar break visible even when seen from behind on a pass.
+      for(const [a,b] of [[-.921,.124],[.149,.889]]){
+        const fold=(u,v)=>{
+          const z=lerp(a,b,u)+.007*v
+          const y=.526+.053*z+[0,.012,.026,.057][v]
+          return skin(s,z,y,[-.008,.012,.015,-.012][v])
+        }
+        paint.grid(0xc3c8cc,4,1,(u,v,i,j)=>fold(u,j),s>0)
+        paint.grid(white,4,2,(u,v,i,j)=>fold(u,j+1),s>0)
+      }
+    }else{
+      // Flush rear track end and plastic release on the sliding door.
+      matte.box(rubber,s*.937,.996,1.975,.025,.077,.188)
+      shiny.box(0x777e81,s*.951,.998,1.985,.006,.019,.118)
+    }
     for(const z of van?[.004,.34]:[.017,.787]){
       const [x,y]=skin(s,z,.937,.012)
-      matte.box(black,x,y,z,.025,.041,.19)
-      ;(van?matte:paint).box(van?rubber:white,x+s*.014,y+.003,z,.033,.036,.159)
-      if(!van)shiny.box(satin,x+s*.029,y+.008,z,.006,.009,.138)
+      // Recessed cup, sculpted handle and its small front pivot.
+      matte.grid(0x262831,cuts(9,6),2,(u,v)=>{
+        const h=Math.sin(Math.PI*u)**.52
+        return skin(s,z+(u-.5)*.212,y+(v-.5)*.066*h,.011)
+      },s>0)
+      ;(van?matte:paint).grid(van?rubber:white,cuts(8,5),4,(u,v)=>{
+        const h=Math.sin(Math.PI*u)**.54
+        return [x+s*(.021*h-.009+.018*Math.sin(Math.PI*v)),y+.006+(v-.5)*.032,z+.18*(u-.5)]
+      },s>0)
+      if(!van)shiny.box(satin,x+s*.029,y+.008,z,.006,.007,.098)
     }
     const mz=van?-1.09:-.861, my=van?1.227:1.209
     matte.rod(black,[s*.85,my-.096,mz],[s*1.013,my,mz],.034)

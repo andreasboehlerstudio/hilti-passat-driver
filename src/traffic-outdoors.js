@@ -153,7 +153,20 @@ function makeOutdoor(parts,tools,color,mid){
     if(!mid){
       matte.box(rubber,s*(w-.038),base+.007,0,.148,.074,2*span)
       shiny.box(bus?ivory:satin,s*(w+.036),base+.012,0,.018,.018,2*span)
-      if(!bus)matte.box(black,s*(w+.011),base-.027,0,.122,.034,1.744)
+      if(!bus){
+        matte.box(black,s*(w+.011),base-.027,0,.122,.034,1.744)
+        // Perforated side step and its two fluted non-slip pads.
+        for(const z of [-.526,.454]){
+          matte.box(shadow,s*(w+.046),base-.004,z,.064,.017,.644)
+          for(let j=0;j<(compact?4:10);j++){
+            const dz=(j+.5)/(compact?4:10)-.5
+            matte.box(0x4c5359,s*(w+.052),base+.008,z+.606*dz,.053,.009,.017)
+          }
+        }
+      }else{
+        shiny.box(satin,s*(w+.052),base-.027,.066,.094,.035,1.146)
+        matte.box(rubber,s*(w+.064),base-.007,.066,.084,.013,1.068)
+      }
     }
     cab.grid(cabColor,budget(15,8,2),budget(7,3,1),(u,v)=>
       side(s,lerp(lerp(front,a,v),lerp(back,d,v),u),v),s>0)

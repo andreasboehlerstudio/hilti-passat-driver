@@ -67,7 +67,10 @@ export function terrainSky(scene, image) {
         float evening=1.-smoothstep(.06,.29,sunY);
         vec3 air=mix(horizon,zenith,sky);
         air+=vec3(.17,.032,.016)*sunBand*evening;
-        vec2 uv=vec2(.5+dir.x*.488,.082+dir.y*1.56);
+        // The tracking camera can see past either edge of the panorama.
+        // Fold its horizontal coordinate instead of stretching one column.
+        float azimuth=1.-abs(1.-mod(.5+dir.x*.488,2.));
+        vec2 uv=vec2(azimuth,.082+dir.y*1.56);
         // Keep the foothills and the region's photographed sky.
         vec3 photo=texture2D(panorama,uv).rgb;
         air=mix(air,photo,skyBase*.66);

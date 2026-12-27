@@ -104,24 +104,52 @@ export function roadCar(parts, sport, wagon, tools) {
         shiny.path(alloy,rail,.023,wire);
       }
     }
+    // Rubber window channels and a narrow bright return at the D pillar.
+    matte.grid(black,1,compact?3:6,(u,v)=>at(last-.15*v-.085*u,.93*v,.012),s>0);
+    if(!compact&&!sport)shiny.path(chrome,[0,.2,.4,.6,.8,1].map(v=>at(last-.15*v-.069,.923*v,.015)),.007,4)
     // Mirror stalk, body-colour cap and inset reflective back.
     const mz = sport ? -.884 : -.801;
     matte.rod(rubber,at(2.4,.064),[s*.981,belt+.078,mz],.024,wire);
     matte.oval(black,s*1.004,belt+.072,mz,.123,.064,.089);
     paint.oval(body,s*1.004,belt+.092,mz-.014,.126,.055,.086);
     shiny.oval(alloy,s*1.004,belt+.078,mz+.054,.106,.045,.04);
+    shiny.grid(chrome,compact?4:8,1,(u,v)=>{
+      const a=lerp(-1.06,.22,u)
+      return [s*(1.004+.125*Math.cos(a)),belt+.068+.008*v,mz-.008+.093*Math.sin(a)]
+    },s>0)
     // Concave pull cups and narrow, body-colour handles.
     for(const [x,y,z] of sport ? [[.919,.709,.324]] : [[w*.974,belt-.122,.026],[w*.986,belt-.101,.793]]){
       matte.oval(0x293039,s*x,y,z,.012,.031,.105);
       paint.oval(body,s*(x+.013),y+.009,z,.018,.02,.108);
       if (!compact) shiny.box(chrome,s*(x+.031),y+.009,z,.005,.009,.145);
     }
-    const sillEdge = [[.977,sill+.081,-1.035],[.96,sill+.103,-.77],[.96,sill+.109,.615],[.992,sill+.142,1.005]];
-    matte.grid(sport ? black : rubber,3,1,(u,v,i)=>{
-      const [x,y,z]=sillEdge[i];
-      return [s*(x*w-.043*v),lerp(y,sill-.022,v),z];
-    },s<0);
-    shiny.path(sport ? rubber : alloy,sillEdge.map(([x,y,z])=>[s*x*w,y,z]),.012,wire);
+    // The sill turns in below the door, then folds out to a painted
+    // rocker panel. A short lower strip covers the undertray's end.
+    const sillEdge = [[.992,sill+.112,-1.034],[.969,sill+.121,-.842],[.958,sill+.117,-.47],
+      [.963,sill+.128,.338],[.988,sill+.146,.844],[.996,sill+.177,1.005]];
+    const rocker=(i,t)=>{
+      const [x,y,z]=sillEdge[i]
+      const d=[-.042,.004,.012,.007,-.009][t],e=[-.017,.003,.021,.063,y-sill][t]
+      return [s*(x*w+d),sill+e,z]
+    }
+    matte.grid(rubber,5,1,(u,v,i,j)=>rocker(i,j),s>0)
+    paint.grid(sport ? shade : body,5,3,(u,v,i,j)=>rocker(i,j+1),s>0)
+    shiny.path(sport ? rubber : alloy,sillEdge.map((_,i)=>rocker(i,2)),.008,wire)
+    if(!sport){
+      // A subtle crease sweeps up toward the rear wheel. Pull the ends
+      // back into the stamped side instead of using a floating box.
+      const flankStops=[[-.956,.979,.315],[-.452,.969,.339],[.152,.973,.368],[.247,.975,.375],[.899,.986,.412]]
+      const fold=(i,j,d=0)=>{
+        const [z,x,y]=flankStops[i]
+        return [s*(x*w+d+[-.011,.001,.004,-.007][j]),y+[0,.012,.02,.055][j],z+.003*j]
+      }
+      paint.grid(0xc9cdd2,4,1,(u,v,i,j)=>fold(i,j),s>0)
+      paint.grid(body,4,2,(u,v,i,j)=>fold(i,j+1),s>0)
+      for(const i of [0,2,4])matte.grid(0x282c33,1,3,(u,v,k,j)=>{
+        const [x,y,z]=fold(i,j,.004)
+        return [x,y,z+.006*u]
+      },s>0)
+    }
     if (sport) {
       // Swept air feed into the rear haunch, with painted turning vane.
       const lip = [[.946,.318,.375],[.969,.537,.595],[.984,.67,.68],[.996,.714,.948]];
@@ -189,7 +217,16 @@ export function roadCar(parts, sport, wagon, tools) {
     const last=ring.length-1;
     const section=(i,j)=>face(sign,Math.sign(i)*w*ring[Math.abs(i)],c.levels[j]);
     const start=paint.indices.length;
+    const firstColour=paint.colors.length
     paint.grid(body,last*2,7,(u,v,i,j)=>section(i-last,j),sign<0);
+    // Match the flank's occlusion around each bumper corner.
+    const levels=[.23,.42,.68,.59,.93,1.12,.96,1]
+    for(let i=0;i<8;i++)for(let j=-last;j<=last;j++){
+      const ramp=THREE.MathUtils.smoothstep(ring[Math.abs(j)],.51,1)
+      const factor=lerp(1,levels[i],ramp)
+      const offset=firstColour+3*(i*(2*last+1)+j+last)
+      for(let k=0;k<3;k++)paint.colors[offset+k]*=factor
+    }
     for(const row of [0,7]){
       const target=row ? paint : matte;
       target.grid(row ? body : black,last*2,row ? 4 : 1,(u,v,i)=>{

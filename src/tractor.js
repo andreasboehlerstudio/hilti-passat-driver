@@ -108,6 +108,19 @@ export function tractor(parts,{plate,headlightGlow},mid=false){
     rib(graphite,1.844,-7.109,1.036,.016,.009)
     rib(0xe98e20,1.152,-7.676,.17,.063,.008)
     rib(rubber,1.204,-5.941,.357,.067,.009)
+    // Door tread recessed above the wheel, with a folded lower lip. The
+    // detail follows each cab's taper and stays attached under a reskin.
+    const ledge=(u,v,d)=>{
+      const y=1.145+.116*v,z=-7.583+1.178*u-.09*v
+      return [side*(section(y)[0]+d),y,z]
+    }
+    matte.grid(graphite,1,1,(u,v)=>ledge(u,v,.011),side>0)
+    matte.grid(black,1,1,(u,v)=>ledge(.027+.945*u,.14+.72*v,.016),side>0)
+    shiny.grid(steel,1,1,(u,v)=>ledge(u,.118*v,.02),side>0)
+    for(let i=0;i<(compact?5:9);i++){
+      const d=(i+.45)/(compact?5:9)
+      matte.grid(steel,1,1,(u,v)=>ledge(d+.015*u,.19+.56*v,.022),side>0)
+    }
     matte.path(rubber,[[side*1.229,1.439,-7.761],[side*1.234,1.939,-7.762],[side*1.21,2.996,-7.617]],.011)
     paint.grid(white,compact?9:18,1,(u,v)=>{
       const dz=(u*2-1)*.557
@@ -127,6 +140,12 @@ export function tractor(parts,{plate,headlightGlow},mid=false){
     flank(matte,black,-7.73,1.94,1.378,1.046,.008)
     flank(shiny,glass,-7.683,1.991,1.258,.939,.016)
     flank(matte,black,-6.801,1.968,.046,.999,.025)
+    flank(matte,graphite,-7.667,1.958,1.241,.023,.024)
+    flank(shiny,steel,-7.642,1.954,1.187,.009,.027)
+    if(!compact){
+      flank(matte,graphite,-6.343,1.24,.058,.643,.009)
+      for(const y of [1.356,1.766])flank(shiny,alloy,-6.339,y,.041,.046,.013)
+    }
     if(!star){
       flank(matte,black,-6.26,2.12,.407,.846,.012)
       flank(shiny,glass,-6.21,2.167,.318,.747,.018)

@@ -56,6 +56,14 @@ function chassis(parts,wheelPair){
   const {compact,matte,shiny,lights}=parts
   matte.box(black,0,.79,-5.24,1.386,.359,5.36)
   matte.box(graphite,0,1.073,1.36,2.528,.163,13.473)
+  // Suspended spare under the bed, cradled between the landing gear and
+  // rear axles. Its horizontal sidewall remains visible through the guards.
+  matte.add(new THREE.CylinderGeometry(.502,.502,.297,compact?10:20)
+    .translate(-.41,.701,1.558),rubber)
+  for(const z of [1.32,1.796]){
+    matte.box(graphite,-.41,.536,z,.984,.043,.063)
+    for(const x of [-.89,.07])matte.box(steel,x,.785,z,.034,.502,.043)
+  }
   for(const z of axles){
     wheelPair(parts,z,1.234,.498,.403)
     matte.box(black,0,.512,z,1.97,.183,.199)
@@ -80,6 +88,15 @@ function chassis(parts,wheelPair){
     }
     matte.box(black,side*1.03,.473,-2.994,.431,.641,.056)
     matte.box(rubber,side*1.02,.475,7.212,.445,.65,.082)
+    // The mud flap bends away from the contact patch. Three raised ribs
+    // and a retroreflective chevron break up the black rubber face.
+    const flap=(u,v,d)=>[side*(.8+.442*u),.151+.489*v,7.312-.061*v+d]
+    matte.grid(black,1,1,(u,v)=>flap(u,v,0),side<0)
+    shiny.grid(steel,1,1,(u,v)=>flap(u,.954+.044*v,.003),side<0)
+    for(let i=0;i<3;i++){
+      matte.grid(0x282e34,1,1,(u,v)=>flap(.125+i*.31+.114*u,.28+.663*v,.004),side<0)
+      matte.grid(i===1?pearl:0xbc1721,1,1,(u,v)=>flap(.118+i*.246+.207*u+.093*v,.067+.113*v,.004),side<0)
+    }
     matte.box(steel,side*.813,.655,-2.233,.166,.688,.226)
     matte.box(graphite,side*.813,.278,-2.233,.352,.096,.382)
     for(const z of [-1.905,.379,3.126])matte.box(graphite,side*1.108,.732,z,.071,.586,.096)
@@ -205,6 +222,13 @@ function safetyFrame(parts,{plate,rearSignal}){
     matte.box(graphite,side*.797,.599,8.007,.122,.457,.142)
     matte.box(black,side*1.137,1.052,8.132,.203,.162,.148)
     rear(matte,0xe63929,side*.786,.42,8.091,.452,.042)
+    rear(matte,graphite,side*1.174,.417,8.094,.063,.133)
+    for(let i=0;i<4;i++)rear(shiny,pearl,side*(.26+.066*i),.422,8.092,.043,.021)
+    if(!compact){
+      matte.box(black,side*.662,.643,8.076,.121,.064,.125)
+      rear(matte,pearl,side*.662,.647,8.142,.092,.032)
+      for(let j=0;j<3;j++)rear(matte,0x15181c,side*(.738+j*.081),.424,8.093,.009,.05)
+    }
     matte.box(black,side*.928,.825,8.093,.611,.241,.077)
     shiny.box(0x700815,side*.928,.829,8.135,.569,.176,.032)
     for(let i=0;i<5;i++){
