@@ -112,7 +112,12 @@ h2{font:italic 900 clamp(36px,6.6vh,62px)/1 var(--race);text-transform:uppercase
 #about .studio-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
 #about img{display:block;width:min(48%,170px)}
 #about .studio-head span{font-size:12px;font-weight:700;color:#c5c6cb;text-transform:uppercase;letter-spacing:.065em;text-align:right}
+#about .studio-head small{display:block;color:white;text-transform:none;font-size:13px;font-weight:600;letter-spacing:normal;user-select:text;margin-top:3px}
 #about p{margin:12px 0}
+@media(max-width:365px){
+  #about .studio-head{flex-wrap:wrap}
+  #about .studio-head span{text-align:left}
+}
 #about a{color:white;text-decoration:underline;text-underline-offset:.2em}
 #about a:hover,#about a:focus-visible{color:#ffabb2}
 #about .studio-links{display:flex;flex-wrap:wrap;gap:0 20px}
