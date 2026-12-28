@@ -11,8 +11,10 @@ import { routeAt, stagesForMenu } from './route.js'
 import { region } from './regions.js'
 import { citySubjects } from './cities.js'
 import { createDrive } from './drive.js'
+import { routeLoader } from './route-loading.js'
 
 const el=id=>document.getElementById(id)
+const routeLoad=routeLoader()
 const points=new Intl.NumberFormat('de-DE')
 const km=m=> (m/1000).toLocaleString('de-DE',{minimumFractionDigits:2,maximumFractionDigits:2})+' km'
 const labels={maps:'Karte wählen',newsletter:'Newsletter',quality:'Grafik',end:'Feierabend!',paused:'Pause',help:'Spielhilfe',about:'Über das Spiel',board:'Rangliste',error:'Startproblem'}
@@ -207,6 +209,7 @@ const choices=stagesForMenu.map(leg=>{
   const img=new Image(320,180)
   img.alt=''
   img.loading='lazy'
+  img.fetchPriority='low'
   img.decoding='async'
   const cityArt='./cities/'+number.textContent+'.webp'
   const preview='./previews/'+number.textContent+'.webp'
@@ -247,8 +250,13 @@ const choices=stagesForMenu.map(leg=>{
     stage=leg
     sceneNumber=0
     saveLocal('stage',stage.city)
-    if(startOnSelect)start()
-    else menu()
+    if(startOnSelect){
+      for(const choice of choices)choice.setAttribute('aria-pressed',String(choice===button))
+      start()
+    }else{
+      menu()
+      routeLoad.picked()
+    }
   }
   stageList.append(button)
   return button
@@ -859,7 +867,12 @@ function animate(now){
 }
 
 function prepare(){
-  if(!loading)loading=createDrive(el('world'),quality).then(render=>{draw=render;draw.setQuality(quality);draw.setWeather(weather)})
+  if(!loading)loading=createDrive(el('world'),quality,routeLoad.progress).then(render=>{
+    draw=render
+    draw.setQuality(quality)
+    draw.setWeather(weather)
+    routeLoad.progress('start')
+  })
   return loading
 }
 async function start(){
@@ -868,9 +881,8 @@ async function start(){
   voice.pause()
   audio.enable(sound)
   el('start').disabled=true
-  if(origin==='maps')el('mapHint').textContent='Motor startet …'
   try{
-    if(!draw)await prepare()
+    if(origin==='maps'&&!await routeLoad.wait(stage,stage.city,prepare(),choices[stage.index]))return
     if(screen!==origin||session!==mapSession)return
     seed=crypto.getRandomValues(new Uint32Array(1))[0]
     draw.setStage(stage.start)
@@ -888,12 +900,17 @@ async function start(){
     // The restart reuses the loaded scene. Let the next animation frame
     // render once, avoiding a second synchronous WebGL draw on a tap.
     if(origin==='maps')draw(run,false,0)
-    resume()
+    routeLoad.close()
+    if(document.hidden)show('paused')
+    else resume()
   }catch(error){
     console.error(error)
-    el('error').textContent='Die 3D-Ansicht konnte nicht starten. Prüfe, ob WebGL 2 und die Hardwarebeschleunigung im Browser verfügbar sind.'
+    el('error').textContent=error instanceof Event||error.name==='TimeoutError'||!navigator.onLine
+      ? 'Die Strecke konnte nicht geladen werden. Prüfe deine Verbindung und lade das Spiel neu.'
+      : 'Die 3D-Ansicht konnte nicht starten. Prüfe, ob WebGL 2 und die Hardwarebeschleunigung im Browser verfügbar sind.'
     show('error')
   }finally{
+    routeLoad.close()
     el('start').disabled=false
   }
 }
@@ -907,7 +924,7 @@ function press(id,bit){
   else pulse|=bit
 }
 window.addEventListener('keydown',event=>{
-  if(el('shareDialog').open)return
+  if(el('shareDialog').open||routeLoad.active)return
   if(event.altKey||event.metaKey||event.ctrlKey||event.target instanceof HTMLInputElement)return
   if(screen==='intro')return skip()
   if(event.code==='Escape'||event.code==='KeyP'){
@@ -955,4 +972,4 @@ window.addEventListener('orientationchange', () => {
   pulse = 0
 })
 if(new URLSearchParams(location.search).get('info')==='studio')openAbout()
-prepare().catch(()=>{})
+prepare().catch(()=>routeLoad.progress('error'))

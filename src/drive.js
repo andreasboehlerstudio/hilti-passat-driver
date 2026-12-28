@@ -273,7 +273,7 @@ function vehicles(scene,addShadow,profile,headlamps) {
   }
 }
 
-export async function createDrive(canvas,mode='auto') {
+export async function createDrive(canvas,mode='auto',progress) {
   const profile=graphicsProfile(mode)
   const renderer=new T.WebGLRenderer({canvas,antialias:false,alpha:false,powerPreference:'high-performance'})
   const lens=makeLens(renderer,profile)
@@ -282,6 +282,14 @@ export async function createDrive(canvas,mode='auto') {
   const [{valley,trees,logo,environment,gravel,wood,grove},body]=await Promise.all([
     loadImages(),loadB9(b9Tier(profile)),
   ])
+  // Give touch events and the loading UI a turn between expensive setup
+  // steps. Capture tools that construct scenes offline do not need to yield.
+  async function checkpoint(phase){
+    progress(phase)
+    if(document.hidden)return
+    await new Promise(resolve=>requestAnimationFrame(()=>setTimeout(resolve,0)))
+  }
+  if(progress)await checkpoint('scene')
   scene.environment=environment
   scene.environmentIntensity=.78
   scene.fog=new T.FogExp2(0xab9c89,.00283)
@@ -321,13 +329,14 @@ export async function createDrive(canvas,mode='auto') {
     player=models.get(tier)
     player.visible=true
   }
-  switchCar(body)
   const headlamps=Array.from({length:3},()=>new T.Vector3(0,-100,0))
   const road=buildRoad(scene,gravel,wood,headlamps)
   const scenery=landscape(scene,valley,trees,grove,profile)
   const speedCamera=createSpeedCamera(scene)
   const reduceFlash=matchMedia('(prefers-reduced-motion: reduce)')
   const props=createRouteProps(scene,profile)
+  if(progress)await checkpoint('cars')
+  switchCar(body)
   const reflectTraffic=trafficReflections(trees,valley)
   const cars=vehicles(scene,addShadow,profile,headlamps)
   let stageStart=0

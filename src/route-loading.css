@@ -1,0 +1,40 @@
+/* Keep the city and the cancel action visible even on short landscape screens. */
+#routeLoading{
+  padding:0;border:0;border-radius:8px;color:#fff;background:#12141a;
+  width:min(440px,90vw);max-width:calc(100vw - var(--safe-l) - var(--safe-r) - 24px);
+  max-height:calc(100dvh - var(--safe-t) - var(--safe-b) - 16px);
+  box-shadow:0 12px 64px #000b;overflow:auto;overscroll-behavior:contain
+}
+#routeLoading::backdrop{background:#04060ce0}
+.loadScene{position:relative;overflow:hidden;height:min(46vw,29dvh,218px);background:#212935}
+.loadScene img{width:100%;height:100%;object-fit:cover;display:block}
+.loadCaption{position:absolute;inset:0;display:flex;align-items:end;gap:12px;padding:0 5% 4%;
+  background:linear-gradient(transparent 25%,#07090e52 56%,#07090ee8)}
+.loadCaption strong{font:italic 900 clamp(28px,min(10vw,11dvh),50px)/1 var(--race);
+  text-transform:uppercase;overflow-wrap:anywhere;text-shadow:0 2px 6px #0006}
+.loadCaption .route{font:bold clamp(13px,3.8vw,18px)/1.2 Barlow,sans-serif;
+  flex:none;white-space:nowrap;margin-bottom:.13em;background:#12569d;border-color:#fff}
+.loadLine{background:#461522;height:4px;overflow:hidden}
+.loadLine::after,#chooseMap[data-choice="waiting"]::after{content:'';display:block;
+  width:52%;height:100%;background:linear-gradient(90deg,transparent,var(--red) 42%,#ff8278 98%,white);
+  animation:speedLine 1.05s linear -.32s infinite}
+@keyframes speedLine{from{transform:translateX(-100%)}to{transform:translateX(195%)}}
+.loadFooter{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:12px 5%}
+.loadFooter strong{font:700 clamp(15px,4.2vw,18px)/1.2 Barlow,sans-serif}
+.loadFooter small{display:block;color:#c5c6cd;margin-top:3px}
+#cancelLoad{min-height:44px;font-weight:700;font-size:14px;color:#e3e5e9;border:1px solid #ffffff47;
+  background:#ffffff08;padding:0 12px;border-radius:6px;flex:none}
+#cancelLoad:focus-visible{outline-offset:2px;outline-width:2px}
+#cancelLoad:active{background:#ffffff20}
+#chooseMap[data-choice]{position:relative;overflow:hidden;border-color:#fff;background:#11151b}
+#chooseMap[data-choice="waiting"]::after{position:absolute;bottom:0;left:0;height:3px}
+#chooseMap[data-choice="ready"] strong{color:#8df2bc}
+.stage:active::after{border:3px solid white;background:#fff2}
+@media(max-height:360px){
+  .loadScene{height:40dvh}
+  .loadCaption{padding-bottom:9px}
+  .loadFooter{padding-block:7px}
+}
+@media(prefers-reduced-motion:reduce){
+  .loadLine::after,#chooseMap[data-choice="waiting"]::after{animation:none;background:var(--red);width:100%}
+}
